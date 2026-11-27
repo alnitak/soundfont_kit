@@ -277,7 +277,7 @@ class _MidiPlayerScreenState extends State<MidiPlayerScreen> {
       await _loadSoundFontFromAsset('assets/Celesta_minimal.sf3');
 
       // 2. Load bundled Moonlight Sonata MIDI
-      await _loadMidiFromAsset('assets/Piano Sonata n14 op27 - Moonlight.mid');
+      await _loadMidiFromAsset('assets/Piano_Sonata_n14_op27_-_Moonlight.mid');
     } catch (e) {
       dev.log('Error loading default assets: $e');
     } finally {

@@ -113,11 +113,10 @@ packages:
   flutter_soloud:
     dependency: "direct main"
     description:
-      name: flutter_soloud
-      sha256: c30fbcf0e38d59e69602fafd965ed75392ace9ecb22938d99ac96fd0545383b1
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.3.0"
+      path: "../flutter_soloud"
+      relative: true
+    source: path
+    version: "5.4.0"
   flutter_test:
     dependency: "direct dev"
     description: flutter
