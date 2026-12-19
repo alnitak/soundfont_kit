@@ -1,6 +1,6 @@
 ---
 name: soundfont-kit-filters
-version: 1
+version: 2
 description: Configuring and modulating global DSP audio filters in soundfont_kit — Freeverb reverb, Echo delay, Biquad resonant filter, Flanger, Bass Boost, Lo-Fi, and Wave Shaper. Use when the user asks how to add audio effects, add reverb or echo, create an effects rack, or modulate filter parameters for soundfont playback.
 ---
 
@@ -37,6 +37,8 @@ filters.toggle(SoundFontFilterType.echo, false);
 filters.deactivateAll();
 ```
 
+`toggle` and `deactivateAll` fade filters in and out over 30 ms, so switching an effect never clicks. Pass `fade: Duration.zero` to switch at once, or a longer `fade` to hear the effect come in. A filter that is fading out already reports `isActive == false`, and turning it back on during the fade keeps its parameters.
+
 ---
 
 ## 2. Supported Filter Types & Parameters
@@ -56,7 +58,7 @@ Each filter provides a list of [`FilterParameterInfo`](file:///Volumes/NVME/work
 - `wet`: Wet effect mix level (0.0 to 1.0, unit: `%`)
 
 ### 3. `SoundFontFilterType.biquad` (Resonant Filter)
-- `frequency`: Cutoff frequency (10 to 22000, unit: `Hz`)
+- `frequency`: Cutoff frequency (10 to 20000, unit: `Hz`)
 - `resonance`: Resonance peak sharpness (0.1 to 20.0, unit: `Q`)
 - `wet`: Wet mix level (0.0 to 1.0, unit: `%`)
 
@@ -145,7 +147,8 @@ Widget buildFilterControls(SoundFontFilterType type) {
 ## Traps & Common Gotchas
 
 - **Calling filters before `SoLoud.instance.init()`**: Toggling or querying filters before engine initialization is safely ignored (returns `false` or empty list). Always await `init()` first.
-- **Web Safety**: Global filters are executed in the main WebAudio/WASM audio graph, making them safe across all browsers. Do not attempt to attach per-sound native filters on Web.
+- **Web**: global, bus and per-sound filters all work on the web (per-sound filters since `flutter_soloud` 5.6.1), so `enablePerVoiceFilter` works on every platform.
+- **Toggling in a loop**: do not deactivate and reactivate a filter yourself with `activate()`/`deactivate()` on the SoLoud filter objects of a rack's bus: during a fade SoLoud still reports the filter active. Use `toggle`, which tracks the fade.
 
 ---
 

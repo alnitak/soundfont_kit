@@ -6,7 +6,22 @@ import 'realtime_synthesizer.dart';
 
 /// Represents one or more active [SoundHandle] (or worker-isolate voice)
 /// instances triggered for a note.
+///
+/// A voice never ends with a cut, which clicks: its release, a choke and
+/// [stop] all fade the sound out with the engine's own stop fade
+/// (`SoLoud.stop` and `SoLoud.stopScheduled` with a `fadeOut`). That fade is
+/// separate from the volume, so the volume envelope and the channel volume
+/// keep working while the voice fades out, and a later, longer release never
+/// makes a voice last longer.
 class SoundFontVoice {
+  /// The shortest release a voice gets. A shorter one, or none at all, would
+  /// end the sound with a click.
+  static const Duration minimumRelease = Duration(milliseconds: 5);
+
+  /// The fade [stop] uses by default: long enough to remove the click of a
+  /// cut, too short to be heard as a fade.
+  static const Duration stopFade = Duration(milliseconds: 10);
+
   /// The MIDI key (0..127) for this voice.
   final int key;
 
@@ -52,14 +67,42 @@ class SoundFontVoice {
   /// Backing [RealtimeSoundFontSynthesizer] when played in isolate synth mode.
   final RealtimeSoundFontSynthesizer? realtimeSynth;
 
+  /// The engine time (see `SoLoud.getEngineTime`) at which this voice starts,
+  /// when known.
+  final Duration? startTime;
+
+  /// The voices this one is made of, when it plays several zones at once
+  /// (an instrument or a preset). [release], [choke] and [stop] act on each
+  /// of them, so every zone ends with its own release.
+  final List<SoundFontVoice> children;
+
   final List<Timer> _envelopeTimers = [];
   final List<Timer> _volumeTimers = [];
 
   bool _isReleased = false;
-  DateTime? _releaseEndWallTime;
+
+  /// The engine time of a note-off planned with [scheduleNoteOff].
+  Duration? _noteOffAt;
+
+  /// The engine time at which the stop fade of this voice ends, once a
+  /// release, a stop or a planned note-off has been scheduled.
+  Duration? _endAt;
 
   /// Whether note-off release has already been triggered for this voice.
-  bool get isReleased => _isReleased;
+  ///
+  /// For a note-off planned with [scheduleNoteOff] it becomes `true` when the
+  /// engine reaches that time.
+  bool get isReleased {
+    if (_isReleased) return true;
+    if (children.isNotEmpty) return children.every((c) => c.isReleased);
+    final noteOffAt = _noteOffAt;
+    return noteOffAt != null && _engineTime() >= noteOffAt;
+  }
+
+  /// Whether the end of this voice is already scheduled: a note-off planned
+  /// with [scheduleNoteOff], a release or a stop.
+  bool get hasScheduledEnd =>
+      _endAt != null || children.any((c) => c.hasScheduledEnd);
 
   /// Creates a [SoundFontVoice] tracking active [handles] for MIDI [key] and [velocity].
   SoundFontVoice({
@@ -80,6 +123,8 @@ class SoundFontVoice {
     Set<int>? exclusiveClasses,
     this.realtimeVoiceIds = const [],
     this.realtimeSynth,
+    this.startTime,
+    this.children = const [],
   }) : baseSpeeds = baseSpeeds ?? List.filled(handles.length, 1.0),
        baseVolumes = baseVolumes ?? List.filled(handles.length, 1.0),
        basePans = basePans ?? List.filled(handles.length, 0.0),
@@ -91,6 +136,17 @@ class SoundFontVoice {
        _lastVolumeMultiplier = initialVolumeMultiplier,
        _lastPan = initialPanOffset,
        exclusiveClasses = exclusiveClasses ?? const {};
+
+  static Duration _engineTime() => SoLoud.instance.isInitialized
+      ? SoLoud.instance.getEngineTime()
+      : Duration.zero;
+
+  static Duration _releaseFade(Duration release) =>
+      release < minimumRelease ? minimumRelease : release;
+
+  bool _isValid(SoundHandle handle) =>
+      SoLoud.instance.isInitialized &&
+      SoLoud.instance.getIsValidVoiceHandle(handle);
 
   /// Registers an internal DAHDSR stage [timer] that will be automatically
   /// cancelled if the voice is released or stopped early.
@@ -127,75 +183,98 @@ class SoundFontVoice {
     );
   }
 
-  /// Triggers note-off volume fade and stop on the audio engine timeline,
-  /// using [customRelease] (or [releaseDuration]) starting at [atTime].
-  Future<void> release({Duration? customRelease, Duration? atTime}) async {
-    _cancelEnvelopeTimers();
-    if (customRelease != null && customRelease <= Duration.zero) {
-      await stop();
+  /// Plans the note-off of this voice at the engine time [atTime], for a
+  /// note played with a known duration.
+  ///
+  /// Unlike [release], the voice is not released now: its envelope goes on
+  /// until [atTime], when the release ([customRelease], or
+  /// [releaseDuration]) starts. The engine schedules it with sample
+  /// accuracy, so no timer is involved. An [atTime] that has passed starts
+  /// the release now.
+  ///
+  /// Unlike a [release] that starts now, this lets a voice that has not been
+  /// heard yet play its release: a note released while it was being prepared
+  /// is still heard.
+  void scheduleNoteOff(Duration atTime, {Duration? customRelease}) {
+    if (_isReleased) return;
+    if (children.isNotEmpty) {
+      for (final child in children) {
+        child.scheduleNoteOff(atTime, customRelease: customRelease);
+      }
       return;
     }
-    final duration = customRelease ?? releaseDuration;
-    if (duration <= Duration.zero) {
-      await stop();
-      return;
-    }
-    final nowWall = DateTime.now();
-    final newEndWall = nowWall.add(duration);
-    if (_isReleased) {
-      if (customRelease == null) return;
-      if (_releaseEndWallTime != null &&
-          !newEndWall.isBefore(
-            _releaseEndWallTime!.subtract(const Duration(milliseconds: 5)),
-          )) {
-        return;
-      }
-    }
-    _isReleased = true;
-    _releaseEndWallTime = newEndWall;
-
-    if (realtimeSynth != null && realtimeVoiceIds.isNotEmpty) {
-      for (final id in realtimeVoiceIds) {
-        realtimeSynth!.releaseVoiceId(id, customRelease: duration);
-      }
-    }
-
-    final fadeDuration = duration;
-    final effectiveAtTime = atTime;
-
+    final fade = _releaseFade(customRelease ?? releaseDuration);
+    final now = _engineTime();
+    final noteOffAt = atTime > now ? atTime : now;
+    final end = noteOffAt + fade;
+    final previousEnd = _endAt;
+    if (previousEnd != null && end >= previousEnd) return;
+    _noteOffAt = noteOffAt;
+    _endAt = end;
     for (final handle in handles) {
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       try {
-        final at =
-            effectiveAtTime ??
-            (SoLoud.instance.isInitialized
-                ? SoLoud.instance.getEngineTime()
-                : Duration.zero);
-        SoLoud.instance.fadeScheduled(
-          handle,
-          at,
-          0.0,
-          fadeDuration,
-          thenStop: true,
-        );
-      } catch (_) {
-        try {
-          SoLoud.instance.stop(handle);
-        } catch (_) {}
-      }
+        SoLoud.instance.stopScheduled(handle, end, fadeOut: fade);
+      } catch (_) {}
     }
   }
 
-  /// Stops this voice at an absolute engine time [atTime] with sample accuracy.
-  void stopScheduled(Duration atTime) {
+  /// Triggers the note-off: the voice fades out over [customRelease] (or
+  /// [releaseDuration]) starting at the engine time [atTime], or now.
+  ///
+  /// A release never makes the voice last longer than a release, stop or
+  /// planned note-off it already has. Releases shorter than
+  /// [minimumRelease] last [minimumRelease]. A release that starts now stops
+  /// a voice that is not heard yet, such as one scheduled to start later, at
+  /// once.
+  Future<void> release({Duration? customRelease, Duration? atTime}) async {
     _cancelEnvelopeTimers();
+    if (children.isNotEmpty) {
+      _isReleased = true;
+      for (final child in children) {
+        await child.release(customRelease: customRelease, atTime: atTime);
+      }
+      return;
+    }
     _isReleased = true;
+
+    final fade = _releaseFade(customRelease ?? releaseDuration);
+    final now = _engineTime();
+    final startsNow = atTime == null || atTime <= now;
+    final end = (startsNow ? now : atTime) + fade;
+    final previousEnd = _endAt;
+    if (previousEnd != null &&
+        end > previousEnd - const Duration(milliseconds: 1)) {
+      return;
+    }
+    _endAt = end;
+
+    if (realtimeSynth != null && realtimeVoiceIds.isNotEmpty) {
+      for (final id in realtimeVoiceIds) {
+        realtimeSynth!.releaseVoiceId(id, customRelease: fade);
+      }
+    }
+
     for (final handle in handles) {
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       try {
-        SoLoud.instance.stopScheduled(handle, atTime);
+        if (startsNow) {
+          // The fade starts at once (after the audio that is already mixed,
+          // with the render-ahead ring); the future completes at its end.
+          unawaited(
+            SoLoud.instance.stop(handle, fadeOut: fade).catchError((_) {}),
+          );
+        } else {
+          SoLoud.instance.stopScheduled(handle, end, fadeOut: fade);
+        }
       } catch (_) {}
     }
+  }
+
+  /// Stops this voice at an absolute engine time [atTime] with sample accuracy,
+  /// fading it out over [fadeOut] so that it is silent at [atTime].
+  void stopScheduled(Duration atTime, {Duration fadeOut = stopFade}) {
+    unawaited(stop(fadeOut: fadeOut, atTime: atTime));
   }
 
   /// Fades this voice to volume [to] over [time] starting at absolute engine time [atTime],
@@ -207,7 +286,7 @@ class SoundFontVoice {
     bool thenStop = false,
   }) {
     for (final handle in handles) {
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       try {
         SoLoud.instance.fadeScheduled(
           handle,
@@ -220,26 +299,60 @@ class SoundFontVoice {
     }
   }
 
-  /// Immediately stops all voice handles.
-  Future<void> stop() async {
+  /// Stops all voice handles, fading them out over [fadeOut] (no fade with
+  /// [Duration.zero]).
+  ///
+  /// With [atTime] in the future the voice is silent at that engine time;
+  /// otherwise the fade starts now and the returned future completes when
+  /// every handle has ended.
+  Future<void> stop({Duration fadeOut = stopFade, Duration? atTime}) async {
     _cancelEnvelopeTimers();
     _isReleased = true;
+    if (children.isNotEmpty) {
+      await Future.wait([
+        for (final child in children)
+          child.stop(fadeOut: fadeOut, atTime: atTime),
+      ]);
+      return;
+    }
     if (realtimeSynth != null && realtimeVoiceIds.isNotEmpty) {
       for (final id in realtimeVoiceIds) {
         realtimeSynth!.stopVoiceId(id);
       }
     }
+
+    final now = _engineTime();
+    if (atTime != null && atTime > now) {
+      final previousEnd = _endAt;
+      if (previousEnd != null && atTime >= previousEnd) return;
+      _endAt = atTime;
+      for (final handle in handles) {
+        if (!_isValid(handle)) continue;
+        try {
+          SoLoud.instance.stopScheduled(handle, atTime, fadeOut: fadeOut);
+        } catch (_) {}
+      }
+      return;
+    }
+
+    final end = now + fadeOut;
+    final previousEnd = _endAt;
+    if (previousEnd == null || end < previousEnd) _endAt = end;
+    final stops = <Future<void>>[];
     for (final handle in handles) {
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       try {
-        await SoLoud.instance.stop(handle);
+        stops.add(
+          SoLoud.instance.stop(handle, fadeOut: fadeOut).catchError((_) {}),
+        );
       } catch (_) {}
     }
+    await Future.wait(stops);
   }
 
   /// Dynamically applies a relative pitch bend [bendMultiplier] to all active handles.
   void applyPitchBend(double bendMultiplier) {
-    if (_isReleased) return;
+    if (isReleased) return;
     if (_lastPitchBendMultiplier != null &&
         (_lastPitchBendMultiplier! - bendMultiplier).abs() < 0.0005) {
       return;
@@ -248,7 +361,7 @@ class SoundFontVoice {
     realtimeSynth?.setPitchBend(bendMultiplier);
     for (int i = 0; i < handles.length; i++) {
       final handle = handles[i];
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       final base = i < baseSpeeds.length ? baseSpeeds[i] : 1.0;
       try {
         SoLoud.instance.setRelativePlaySpeed(handle, base * bendMultiplier);
@@ -263,22 +376,23 @@ class SoundFontVoice {
   /// Dynamically scales the volume of all active handles by [multiplier],
   /// optionally scheduled at engine time [atTime].
   void applyVolumeMultiplier(double multiplier, {Duration? atTime}) {
-    if (_isReleased) return;
+    if (isReleased) return;
     if (_lastVolumeMultiplier != null &&
         (_lastVolumeMultiplier! - multiplier).abs() < 0.002) {
       return;
     }
     _lastVolumeMultiplier = multiplier;
     _cancelVolumeTimers();
-    final nowEngine = SoLoud.instance.isInitialized
-        ? SoLoud.instance.getEngineTime()
-        : Duration.zero;
+    final nowEngine = _engineTime();
     final effectiveAt = (atTime != null && atTime > nowEngine)
         ? atTime
         : nowEngine;
+    // A decay that reaches silence may stop the voice, unless its end is
+    // already scheduled: the stop of the decay would replace that one.
+    final stopAtSilence = !hasScheduledEnd;
     for (int i = 0; i < handles.length; i++) {
       final handle = handles[i];
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       final base = i < baseVolumes.length ? baseVolumes[i] : 1.0;
       final peak = (base * multiplier).clamp(0.0, 1.0);
       final sustainRatio = i < sustainRatios.length ? sustainRatios[i] : 1.0;
@@ -311,15 +425,14 @@ class SoundFontVoice {
           if (timeToDecay > Duration.zero) {
             _volumeTimers.add(
               Timer(timeToDecay, () {
-                if (!_isReleased &&
-                    SoLoud.instance.getIsValidVoiceHandle(handle)) {
+                if (!isReleased && _isValid(handle)) {
                   try {
                     SoLoud.instance.fadeScheduled(
                       handle,
                       decayStart,
                       targetSustain,
                       decayDur,
-                      thenStop: targetSustain <= 0.0005,
+                      thenStop: stopAtSilence && targetSustain <= 0.0005,
                     );
                   } catch (_) {}
                 }
@@ -363,15 +476,14 @@ class SoundFontVoice {
               );
               _volumeTimers.add(
                 Timer(resumeWallDelay, () {
-                  if (!_isReleased &&
-                      SoLoud.instance.getIsValidVoiceHandle(handle)) {
+                  if (!isReleased && _isValid(handle)) {
                     try {
                       SoLoud.instance.fadeScheduled(
                         handle,
                         resumeEngineAt,
                         targetSustain,
                         remainingAfterRamp,
-                        thenStop: targetSustain <= 0.0005,
+                        thenStop: stopAtSilence && targetSustain <= 0.0005,
                       );
                     } catch (_) {}
                   }
@@ -386,14 +498,14 @@ class SoundFontVoice {
 
   /// Dynamically adjusts the stereo [pan] (`-1.0` to `1.0`) of all active handles.
   void applyPan(double pan) {
-    if (_isReleased) return;
+    if (isReleased) return;
     if (_lastPan != null && (_lastPan! - pan).abs() < 0.002) {
       return;
     }
     _lastPan = pan;
     for (int i = 0; i < handles.length; i++) {
       final handle = handles[i];
-      if (!SoLoud.instance.getIsValidVoiceHandle(handle)) continue;
+      if (!_isValid(handle)) continue;
       final basePan = i < basePans.length ? basePans[i] : 0.0;
       try {
         SoLoud.instance.setPan(handle, (basePan + pan).clamp(-1.0, 1.0));

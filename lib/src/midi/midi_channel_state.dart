@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import '../models/preset.dart';
+import '../player/filters/filter_fades.dart';
 import '../player/filters/soundfont_filter.dart';
 import '../player/soundfont_player.dart';
 import '../player/soundfont_voice.dart';
@@ -212,17 +213,25 @@ class MidiChannelState {
       voice.applyPitchBend(pitchBendMultiplier);
     }
 
-    // Dampen existing active, sustained, or releasing voices for the same key to avoid voice accumulation
+    // Dampen existing active, sustained, or releasing voices for the same key
+    // to avoid voice accumulation, when the new voice starts.
+    final dampAt = voice.startTime;
     sustainedVoices.removeWhere((prev) {
       if (prev.key == key) {
-        prev.release(customRelease: const Duration(milliseconds: 15));
+        prev.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
         return true;
       }
       return false;
     });
     sostenutoVoices.removeWhere((prev) {
       if (prev.key == key) {
-        prev.release(customRelease: const Duration(milliseconds: 15));
+        prev.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
         return true;
       }
       return false;
@@ -230,14 +239,20 @@ class MidiChannelState {
     final prevVoices = activeVoices[key];
     if (prevVoices != null && prevVoices.isNotEmpty) {
       for (final prev in prevVoices) {
-        prev.release(customRelease: const Duration(milliseconds: 15));
+        prev.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
       }
       prevVoices.clear();
     }
     final prevReleasing = releasingVoices.remove(key);
     if (prevReleasing != null && prevReleasing.isNotEmpty) {
       for (final prev in prevReleasing) {
-        prev.release(customRelease: const Duration(milliseconds: 15));
+        prev.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
       }
     }
 
@@ -252,7 +267,14 @@ class MidiChannelState {
         Timer(fade + const Duration(milliseconds: 50), () {
           releasingVoices[key]?.remove(voice);
         });
-        voice.release(atTime: offAt);
+        // The note-off came while the voice was being prepared: the note
+        // still sounds, with its release.
+        voice.scheduleNoteOff(
+          offAt ??
+              (SoLoud.instance.isInitialized
+                  ? SoLoud.instance.getEngineTime()
+                  : Duration.zero),
+        );
       }
       return;
     }
@@ -456,8 +478,36 @@ class MidiChannelState {
     }
   }
 
+  /// How long the wet level of a channel effect takes to follow its
+  /// controller: a controller sweep would otherwise change it in steps.
+  static const Duration _sendSmoothing = Duration(milliseconds: 20);
+
+  /// Turns the channel effect [filter] on with the wet level [wet], fading it
+  /// in, or moves its wet level to [wet] when it is already on. [setUp] sets
+  /// its other parameters when it is turned on.
+  void _enableBusEffect(
+    FilterBase filter,
+    FilterParam Function() wetParam,
+    double wet, {
+    void Function()? setUp,
+  }) {
+    if (FilterFades.activate(filter)) {
+      setUp?.call();
+      wetParam().value = wet;
+    } else {
+      wetParam().fadeFilterParameter(to: wet, time: _sendSmoothing);
+    }
+  }
+
+  /// Turns the channel effect [filter] off, fading it out.
+  void _disableBusEffect(FilterBase filter) {
+    FilterFades.deactivate(filter).catchError((_) {});
+  }
+
   /// Applies CC 1 (Modulation Wheel, `0.0..1.0`) scoped strictly to this channel's
   /// mixing [Bus] (and worker-isolate VibLFO if active), preventing global bleed!
+  ///
+  /// The effect fades in and out, so that moving the wheel does not click.
   void applyModulation(double mod) {
     modulation = mod.clamp(0.0, 1.0);
     if (!SoLoud.instance.isInitialized) return;
@@ -465,22 +515,24 @@ class MidiChannelState {
       final b = ensureBus();
       try {
         final ampMod = b.filters.amplitudeModulatorFilter;
-        if (!ampMod.isActive) ampMod.activate();
-        ampMod.frequency().value = 5.5;
-        ampMod.wet().value = (modulation * 0.65).clamp(0.0, 1.0);
+        _enableBusEffect(
+          ampMod,
+          ampMod.wet,
+          (modulation * 0.65).clamp(0.0, 1.0),
+          setUp: () => ampMod.frequency().value = 5.5,
+        );
       } catch (_) {}
     } else if (_bus != null && _bus!.isActive) {
       try {
-        final ampMod = _bus!.filters.amplitudeModulatorFilter;
-        if (ampMod.isActive) {
-          ampMod.wet().value = 0.0;
-          ampMod.deactivate();
-        }
+        _disableBusEffect(_bus!.filters.amplitudeModulatorFilter);
       } catch (_) {}
     }
   }
 
   /// Applies CC 91 (Reverb Send, `0.0..1.0`) to this channel's mixing [Bus] Freeverb filter.
+  ///
+  /// The reverb fades in and out, so that turning the send on or off does not
+  /// click.
   void applyReverbSend(double send) {
     reverbSend = send.clamp(0.0, 1.0);
     if (!SoLoud.instance.isInitialized) return;
@@ -488,21 +540,19 @@ class MidiChannelState {
       final b = ensureBus();
       try {
         final rev = b.filters.freeverbFilter;
-        if (!rev.isActive) rev.activate();
-        rev.wet().value = (reverbSend * 0.6).clamp(0.0, 1.0);
+        _enableBusEffect(rev, rev.wet, (reverbSend * 0.6).clamp(0.0, 1.0));
       } catch (_) {}
     } else if (_bus != null && _bus!.isActive) {
       try {
-        final rev = _bus!.filters.freeverbFilter;
-        if (rev.isActive) {
-          rev.wet().value = 0.0;
-          rev.deactivate();
-        }
+        _disableBusEffect(_bus!.filters.freeverbFilter);
       } catch (_) {}
     }
   }
 
   /// Applies CC 93 (Chorus Send, `0.0..1.0`) to this channel's mixing [Bus] Flanger/Chorus filter.
+  ///
+  /// The chorus fades in and out, so that turning the send on or off does not
+  /// click.
   void applyChorusSend(double send) {
     chorusSend = send.clamp(0.0, 1.0);
     if (!SoLoud.instance.isInitialized) return;
@@ -510,18 +560,19 @@ class MidiChannelState {
       final b = ensureBus();
       try {
         final flanger = b.filters.flangerFilter;
-        if (!flanger.isActive) flanger.activate();
-        flanger.delay().value = 0.008;
-        flanger.freq().value = 1.2;
-        flanger.wet().value = (chorusSend * 0.5).clamp(0.0, 1.0);
+        _enableBusEffect(
+          flanger,
+          flanger.wet,
+          (chorusSend * 0.5).clamp(0.0, 1.0),
+          setUp: () {
+            flanger.delay().value = 0.008;
+            flanger.freq().value = 1.2;
+          },
+        );
       } catch (_) {}
     } else if (_bus != null && _bus!.isActive) {
       try {
-        final flanger = _bus!.filters.flangerFilter;
-        if (flanger.isActive) {
-          flanger.wet().value = 0.0;
-          flanger.deactivate();
-        }
+        _disableBusEffect(_bus!.filters.flangerFilter);
       } catch (_) {}
     }
   }
@@ -583,8 +634,13 @@ class MidiChannelState {
     }
   }
 
-  /// Immediately stops all sounding voices on this channel without fade (CC 120 All Sound Off).
-  Future<void> stopAllVoicesImmediate() async {
+  /// Stops all sounding voices on this channel (CC 120 All Sound Off), at the
+  /// engine time [atTime] or now.
+  ///
+  /// Each voice fades out over [SoundFontVoice.stopFade], too short to be
+  /// heard as a fade, so that it does not click, and is silent at [atTime].
+  /// Without [atTime] the returned future completes when they have ended.
+  Future<void> stopAllVoicesImmediate({Duration? atTime}) async {
     heldNotes.clear();
     final inst = effectiveVst3Instrument;
     if (inst != null) {
@@ -610,9 +666,7 @@ class MidiChannelState {
     sostenutoVoices.clear();
     releasingVoices.clear();
 
-    for (final voice in all) {
-      await voice.stop();
-    }
+    await Future.wait([for (final voice in all) voice.stop(atTime: atTime)]);
   }
 
   /// Resets controllers to standard GM default values.
@@ -633,21 +687,30 @@ class MidiChannelState {
   }
 
   /// Disposes this channel's dedicated SoLoud mixing [Bus] if one was created.
-  void disposeBus() {
-    if (vst3PlayHandle != null &&
-        SoLoud.instance.isInitialized &&
-        SoLoud.instance.getIsValidVoiceHandle(vst3PlayHandle!)) {
-      try {
-        SoLoud.instance.stop(vst3PlayHandle!);
-      } catch (_) {}
-    }
+  ///
+  /// What still plays on the channel fades out over [fadeOut] first, so that
+  /// it does not click; the returned future completes when it has ended.
+  Future<void> disposeBus({Duration fadeOut = SoundFontVoice.stopFade}) async {
+    final fades = <Future<void>>[];
+    final vst3 = vst3PlayHandle;
     vst3PlayHandle = null;
-    if (_bus != null) {
+    if (vst3 != null &&
+        SoLoud.instance.isInitialized &&
+        SoLoud.instance.getIsValidVoiceHandle(vst3)) {
       try {
-        _bus!.dispose();
+        fades.add(
+          SoLoud.instance.stop(vst3, fadeOut: fadeOut).catchError((_) {}),
+        );
       } catch (_) {}
-      _bus = null;
     }
+    final bus = _bus;
+    _bus = null;
+    if (bus != null) {
+      try {
+        fades.add(bus.dispose(fadeOut: fadeOut).catchError((_) {}));
+      } catch (_) {}
+    }
+    await Future.wait(fades);
   }
 
   /// Returns the suggested or active instrument name for this channel.

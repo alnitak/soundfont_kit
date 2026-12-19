@@ -1,5 +1,25 @@
-### 1.2.1 (XX Xxx 2026)
+### 1.3.0 (19 Dec 2026)
+- **Requires `flutter_soloud` 5.6.1.**
 - Added real-time `0xF8` MIDI Clock Slave synchronization (`MidiClockSlave` and `MidiClockSimulator`) in `MidiPlayer`.
+- **Click-free note endings**: releases, chokes, All Sound Off (CC 120), `stopMixerOutput()` and `dispose()` now fade notes out instead of cutting them. Each zone of a layered preset ends with its own release.
+- **Click-free effects**: CC 1, CC 91 and CC 93 fade the channel effects in and out and follow the controller smoothly. `SoundFontFilterRack.toggle` and `deactivateAll` fade filters over 30 ms.
+- Added `SoundFontVoice.scheduleNoteOff()` to plan the release of a voice at an engine time, and `atTime` to `MidiChannelState.stopAllVoicesImmediate()`.
+
+#### Fixes
+- Notes played with a `duration` but without `atTime` were silent.
+- Notes with a `duration` could be cut at their end without their release, with a click.
+- Releasing a preset or an instrument during its attack could bring the sound back up and stop it late.
+- The attack of notes scheduled ahead, as in MIDI playback, could be cut short, leaving them almost silent.
+- A note played again on the same key no longer cuts the previous one before the new one starts.
+- All Sound Off (CC 120) now happens at its time in the song instead of slightly early.
+- Per-voice filter: a zone without a filter no longer sounds muffled when it shares its sample with a filtered zone; very resonant filters keep their resonance; cutoffs above 8 kHz now work (they stayed at 1 kHz); the filter now also works on the web.
+- After `stopMixerOutput()`, a player with its own mixing bus is heard again.
+- The isolate synthesizer renders at the engine's sample rate, so its output is not resampled when the engine runs at 48 kHz.
+
+#### Behaviour changes
+- Staccato (`sustain: 0.0`) and releases shorter than 5 ms now end with a 5 ms fade instead of a cut; `SoundFontVoice.stop()` fades over 10 ms (pass `fadeOut: Duration.zero` to cut).
+- `SoundFontFilterRack.toggle` fades by default (pass `fade: Duration.zero` to switch at once), and `isActive` reports a filter that is fading out as inactive.
+- `MidiChannelState.disposeBus()` now returns a `Future` that completes once the channel has faded out.
 
 ### 1.2.0
 - **Dual Synthesis Engine (`SoundFontSynthMode`)**:

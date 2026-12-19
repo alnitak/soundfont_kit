@@ -122,7 +122,7 @@ void main() {
         tempDir.uri.resolve('.agents/skills/soundfont-kit-idioms/SKILL.md'),
       );
       final content = file.readAsStringSync().replaceFirst(
-        'version: 1',
+        RegExp(r'^version: \d+$', multiLine: true),
         'version: 0',
       );
       file.writeAsStringSync(content);

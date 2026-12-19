@@ -1,6 +1,6 @@
 ---
 name: soundfont-kit-sustain
-version: 1
+version: 2
 description: Controlling sustain and release modes in soundfont_kit — the unified sustain parameter for both authentic SoundFont volume envelopes and fallback samples, piano damper pedal simulation, staccato release, and eliminating DC audio clicks. Use when the user asks about sustain pedals, note release envelopes, staccato playback, or fixing audio pops when releasing keys.
 ---
 
@@ -33,7 +33,7 @@ final player = sf.createPlayer(
 
 ### Key Values:
 - **`1.0` (Default)**: Authentic release behavior (exact SoundFont envelope if available, clean ~150–200ms anti-click fade otherwise).
-- **`0.0`**: Instant staccato key cutoff upon note release.
+- **`0.0`**: Staccato: the note ends almost at once upon release, with a 5 ms anti-click fade.
 - **`2.0` – `4.0`**: Extended sustain (simulates a piano damper/sustain pedal ringing out).
 
 *(Note: `player.sustainMultiplier` is retained as a fully compatible alias for `player.sustain`.)*
@@ -58,7 +58,7 @@ class PianoController {
   }
 
   void onNoteOn(int key, int velocity) {
-    player.noteOn(preset: preset, key: key, velocity: velocity);
+    player.noteOn(key, preset: preset, velocity: velocity);
   }
 
   void onNoteOff(int key) {
@@ -75,7 +75,7 @@ class PianoController {
 To toggle staccato playback at runtime:
 
 ```dart
-// Staccato: sound cuts off immediately when the key is released
+// Staccato: the sound ends almost at once (5 ms fade) when the key is released
 player.sustain = 0.0;
 
 // Normal legato: authentic instrument release
@@ -100,9 +100,9 @@ await voice.release(customRelease: const Duration(milliseconds: 800));
 ## Traps & Common Gotchas
 
 - **Audio Clicks/Pops on Note Off**:
-  If notes pop or click upon release, the active instrument lacks a `volEnvRelease` envelope and `sustainTime` is null or zero. Set `player.sustainTime = 0.15;` (150ms) to ensure smooth anti-click fades.
+  Every release lasts at least 5 ms, so a note no longer clicks when it ends. If releases still sound too abrupt (an instrument without a `volEnvRelease` envelope), set `player.sustainTime = 0.15;` (150ms) for a softer fallback release.
 - **Notes Ringing Forever**:
-  If notes never stop playing after `noteOff`, verify that the key integer matches between `noteOn(key: k)` and `noteOff(k)`. If you are manually triggering loops with `LoopMode.continuous`, ensure `voice.release()` or `player.noteOff()` is called.
+  If notes never stop playing after `noteOff`, verify that the key integer matches between `noteOn(k, ...)` and `noteOff(k)`. If you are manually triggering loops with `LoopMode.continuous`, ensure `voice.release()` or `player.noteOff()` is called.
 
 ---
 

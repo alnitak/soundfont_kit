@@ -988,7 +988,7 @@ class MidiPlayer {
         ch.applyExpression(event.value / 127.0, atTime: scheduledAt);
       } else if (event.controller == 120) {
         // All Sound Off
-        ch.stopAllVoicesImmediate();
+        ch.stopAllVoicesImmediate(atTime: scheduledAt);
       } else if (event.controller == 121) {
         // Reset All Controllers
         ch.resetControllers();
@@ -1371,9 +1371,7 @@ class MidiPlayer {
       } catch (_) {}
       _globalVst3PlayHandle = null;
     }
-    for (final ch in channels) {
-      ch.disposeBus();
-    }
+    await Future.wait([for (final ch in channels) ch.disposeBus()]);
     vst3Manager.disposeAll();
     await midiClock.dispose();
     _positionController.close();

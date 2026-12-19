@@ -1,6 +1,6 @@
 ---
 name: soundfont-kit-scheduling
-version: 1
+version: 2
 description: Sample-accurate engine clock scheduling in soundfont_kit — playPresetScheduled, playInstrumentScheduled, playSampleScheduled, stopScheduled, and fadeScheduled. Use when the user asks how to build a MIDI player, metronome, step sequencer, or rhythm game with jitter-free audio timing using SoLoud engine time.
 ---
 
@@ -25,24 +25,26 @@ final startInOneSec = now + const Duration(seconds: 1);
 
 ## 2. Scheduling Notes (`playPresetScheduled`)
 
-Schedule notes to play at an exact future time on the audio timeline, with optional auto-stop duration:
+Schedule notes to play at an exact future time on the audio timeline, with an optional duration:
 
 ```dart
-// Schedule Middle C to play exactly 500ms in the future and auto-stop after 1.2s:
+// Schedule Middle C to play exactly 500ms in the future and release after 1.2s:
 final startTime = SoLoud.instance.getEngineTime() + const Duration(milliseconds: 500);
 
 final voice = await player.playPresetScheduled(
   preset,
-  startTime,
+  atTime: startTime,
   key: 60,
   velocity: 100,
-  duration: const Duration(milliseconds: 1200), // Auto-stops at (startTime + 1.2s)
+  duration: const Duration(milliseconds: 1200), // Note-off at (startTime + 1.2s)
 );
 ```
 
+With a `duration`, the note-off is planned on the engine at `startTime + duration`: the release envelope starts there and the voice ends when it is over, with sample accuracy and no timer. `duration` also works without `atTime` (`playPreset(..., duration: ...)`), counted from now.
+
 You can similarly schedule instruments or raw samples:
-- `player.playInstrumentScheduled(instrument, startTime, ...)`
-- `player.playSampleScheduled(sample, startTime, ...)`
+- `player.playInstrumentScheduled(instrument, atTime: startTime, ...)`
+- `player.playSampleScheduled(sample, atTime: startTime, ...)`
 
 ---
 
@@ -53,7 +55,7 @@ A scheduled `SoundFontVoice` allows you to schedule subsequent fade-outs or hard
 ```dart
 final voice = await player.playPresetScheduled(
   preset,
-  startTime,
+  atTime: startTime,
   key: 64,
   velocity: 90,
 );
@@ -67,7 +69,10 @@ voice.fadeScheduled(
   thenStop: true, // Automatically frees voice when fade finishes
 );
 
-// Or schedule an absolute hard stop:
+// Or plan the note-off (the release starts then):
+// voice.scheduleNoteOff(startTime + const Duration(seconds: 2));
+
+// Or stop it: a 10 ms anti-click fade that ends exactly at that time:
 // voice.stopScheduled(startTime + const Duration(seconds: 2));
 ```
 
@@ -103,7 +108,7 @@ class MidiTimelinePlayer {
         final noteStartTime = startEngineTime + event.timestamp;
         player.playPresetScheduled(
           event.preset,
-          noteStartTime,
+          atTime: noteStartTime,
           key: event.key,
           velocity: event.velocity,
           duration: event.duration,

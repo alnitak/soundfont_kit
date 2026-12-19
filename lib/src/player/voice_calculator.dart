@@ -223,8 +223,10 @@ class VoiceCalculator {
       return (enabled: false, cutoffHz: effectiveCutoff, resonanceQ: 0.707);
     }
 
-    // Convert resonance in dB (0..96 dB) to SoLoud Biquad / SVF Q factor (0.707..20.0)
-    final linearQ = (0.707 * math.pow(10.0, qDb / 40.0)).clamp(0.5, 25.0);
+    // Convert resonance in dB (0..96 dB) to SoLoud Biquad / SVF Q factor (0.707..20.0).
+    // 20 is the highest resonance SoLoud's biquad accepts: a higher value is
+    // rejected, which would leave the filter at its default resonance.
+    final linearQ = (0.707 * math.pow(10.0, qDb / 40.0)).clamp(0.5, 20.0);
     return (
       enabled: true,
       cutoffHz: effectiveCutoff,
