@@ -90,8 +90,12 @@ class SoundFontPlayer {
 
   /// Lazily initializes and returns the worker-isolate [RealtimeSoundFontSynthesizer].
   Future<RealtimeSoundFontSynthesizer> ensureRealtimeSynthesizer() async {
+    // Rendered at the engine's rate, the stream needs no conversion.
+    final engineRate = SoLoud.instance.isInitialized
+        ? SoLoud.instance.sampleRate
+        : 0;
     final synth = _realtimeSynth ??= RealtimeSoundFontSynthesizer(
-      sampleRate: 44100,
+      sampleRate: engineRate > 0 ? engineRate : 44100,
       busId: effectiveBusId,
     );
     await synth.ensureStarted();
@@ -421,10 +425,12 @@ class SoundFontPlayer {
       peakVolume: vol,
     );
     final nowEngine = SoLoud.instance.getEngineTime();
-    final effectiveAt = atTime ?? nowEngine;
-    final scheduledAt = (atTime ?? Duration.zero) + volStages.delay;
-    final decayStartEngine =
-        effectiveAt + volStages.delay + volStages.attack + volStages.hold;
+    final times = _voiceStartTimes(
+      atTime: atTime,
+      delay: volStages.delay,
+      nowEngine: nowEngine,
+    );
+    final decayStartEngine = times.start + volStages.attack + volStages.hold;
     final sustainRatio = vol > 0 ? (volStages.sustainVolume / vol) : 1.0;
     final hasAttack = volStages.attack > const Duration(milliseconds: 5);
     final initialVol = hasAttack ? 0.01 : vol;
@@ -438,8 +444,7 @@ class SoundFontPlayer {
 
     final handle = SoLoud.instance.playScheduled(
       audio,
-      scheduledAt,
-      duration: duration,
+      times.playAt,
       volume: initialVol,
       pan: p,
       scale: speed,
@@ -474,17 +479,21 @@ class SoundFontPlayer {
       exclusiveClasses: exc.exclusiveClass != null
           ? {exc.exclusiveClass!}
           : const {},
+      startTime: times.start,
     );
+    if (duration != null) {
+      voice.scheduleNoteOff(times.start + duration);
+    }
 
     _scheduleDahdsrStages(
       voice: voice,
       handle: handle,
       peakVolume: vol,
       volStages: volStages,
-      atTime: atTime,
-      scheduledStart: scheduledAt,
+      playAt: times.playAt,
+      start: times.start,
+      nowEngine: nowEngine,
       duration: duration,
-      releaseDuration: releaseDuration,
     );
 
     if (trackVoice) {
@@ -546,6 +555,7 @@ class SoundFontPlayer {
     final allDecayStartTimes = <Duration>[];
     final allExclusiveClasses = <int>{};
     final allRealtimeVoiceIds = <int>[];
+    final childVoices = <SoundFontVoice>[];
     RealtimeSoundFontSynthesizer? activeRealtimeSynth;
     Duration maxRelease = options.defaultReleaseDuration;
 
@@ -592,6 +602,7 @@ class SoundFontPlayer {
             busId: busId,
           );
 
+          childVoices.add(stereoVoice);
           allHandles.addAll(stereoVoice.handles);
           allSources.addAll(stereoVoice.sources);
           allBaseSpeeds.addAll(stereoVoice.baseSpeeds);
@@ -628,6 +639,7 @@ class SoundFontPlayer {
         busId: busId,
       );
 
+      childVoices.add(voice);
       allHandles.addAll(voice.handles);
       allSources.addAll(voice.sources);
       allBaseSpeeds.addAll(voice.baseSpeeds);
@@ -661,6 +673,8 @@ class SoundFontPlayer {
       exclusiveClasses: allExclusiveClasses,
       realtimeVoiceIds: allRealtimeVoiceIds,
       realtimeSynth: activeRealtimeSynth,
+      startTime: _earliestStart(childVoices),
+      children: childVoices,
     );
 
     if (trackVoice) {
@@ -710,6 +724,7 @@ class SoundFontPlayer {
     final allDecayStartTimes = <Duration>[];
     final allExclusiveClasses = <int>{};
     final allRealtimeVoiceIds = <int>[];
+    final childVoices = <SoundFontVoice>[];
     RealtimeSoundFontSynthesizer? activeRealtimeSynth;
     Duration maxRelease = options.defaultReleaseDuration;
     final handledSampleIds = <int>{};
@@ -738,6 +753,7 @@ class SoundFontPlayer {
           handledSampleIds: handledSampleIds,
           busId: busId,
         );
+        childVoices.add(voice);
         allHandles.addAll(voice.handles);
         allSources.addAll(voice.sources);
         allBaseSpeeds.addAll(voice.baseSpeeds);
@@ -787,6 +803,7 @@ class SoundFontPlayer {
                 busId: busId,
               );
 
+              childVoices.add(stereoVoice);
               allHandles.addAll(stereoVoice.handles);
               allSources.addAll(stereoVoice.sources);
               allBaseSpeeds.addAll(stereoVoice.baseSpeeds);
@@ -821,6 +838,7 @@ class SoundFontPlayer {
             trackVoice: false,
             busId: busId,
           );
+          childVoices.add(voice);
           allHandles.addAll(voice.handles);
           allSources.addAll(voice.sources);
           allBaseSpeeds.addAll(voice.baseSpeeds);
@@ -856,6 +874,8 @@ class SoundFontPlayer {
       exclusiveClasses: allExclusiveClasses,
       realtimeVoiceIds: allRealtimeVoiceIds,
       realtimeSynth: activeRealtimeSynth,
+      startTime: _earliestStart(childVoices),
+      children: childVoices,
     );
 
     if (trackVoice) {
@@ -1041,12 +1061,27 @@ class SoundFontPlayer {
     _realtimeSynth?.allNotesOff(releaseDuration: releaseDuration);
   }
 
-  /// Immediately terminates all sounds in the SoLoud mixer output and clears active voices.
+  /// Terminates all sounds in the SoLoud mixer output and clears active voices.
+  ///
+  /// The voices of this player fade out over [SoundFontVoice.stopFade], so
+  /// that they do not click, and the returned future completes once they have
+  /// ended. The other sounds of the app are then stopped at once.
   Future<void> stopMixerOutput() async {
-    await allNotesOff(releaseDuration: Duration.zero);
-    if (SoLoud.instance.isInitialized) {
+    await _stopAllVoices();
+    await _realtimeSynth?.stopOutput();
+    if (!SoLoud.instance.isInitialized) return;
+    try {
+      SoLoud.instance.stopAll();
+    } catch (_) {}
+    // stopAll() also stops the voice of a mixing bus: without it the next
+    // notes played on this player's bus would not be heard.
+    final bus = _mixingBus;
+    final busHandle = bus?.soundHandle;
+    if (bus != null &&
+        (busHandle == null ||
+            !SoLoud.instance.getIsValidVoiceHandle(busHandle))) {
       try {
-        SoLoud.instance.stopAll();
+        bus.playOnEngine();
       } catch (_) {}
     }
   }
@@ -1444,10 +1479,12 @@ class SoundFontPlayer {
       peakVolume: vol,
     );
     final nowEngine = SoLoud.instance.getEngineTime();
-    final effectiveAt = atTime ?? nowEngine;
-    final scheduledAt = (atTime ?? Duration.zero) + volStages.delay;
-    final decayStartEngine =
-        effectiveAt + volStages.delay + volStages.attack + volStages.hold;
+    final times = _voiceStartTimes(
+      atTime: atTime,
+      delay: volStages.delay,
+      nowEngine: nowEngine,
+    );
+    final decayStartEngine = times.start + volStages.attack + volStages.hold;
     final sustainRatio = vol > 0 ? (volStages.sustainVolume / vol) : 1.0;
     final hasAttack = volStages.attack > const Duration(milliseconds: 5);
     final initialVol = hasAttack ? 0.01 : vol;
@@ -1477,8 +1514,7 @@ class SoundFontPlayer {
 
     final handle = SoLoud.instance.playScheduled(
       audio,
-      scheduledAt,
-      duration: duration,
+      times.playAt,
       volume: initialVol,
       pan: p,
       scale: speed,
@@ -1513,17 +1549,21 @@ class SoundFontPlayer {
       exclusiveClasses: exc.exclusiveClass != null
           ? {exc.exclusiveClass!}
           : const {},
+      startTime: times.start,
     );
+    if (duration != null) {
+      voice.scheduleNoteOff(times.start + duration);
+    }
 
     _scheduleDahdsrStages(
       voice: voice,
       handle: handle,
       peakVolume: vol,
       volStages: volStages,
-      atTime: atTime,
-      scheduledStart: scheduledAt,
+      playAt: times.playAt,
+      start: times.start,
+      nowEngine: nowEngine,
       duration: duration,
-      releaseDuration: releaseDuration,
     );
 
     return voice;
@@ -1542,6 +1582,41 @@ class SoundFontPlayer {
     }
   }
 
+  /// When a voice starts, for a note at the engine time [atTime] (`null`:
+  /// now) whose volume envelope begins with [delay].
+  ///
+  /// `playAt` is the time to give `playScheduled`. A note played now with no
+  /// delay gets a time in the past, which the engine plays at once: at the
+  /// playhead with the render-ahead ring, where [nowEngine], the engine time,
+  /// is the write head, later by the depth of the ring. `start` is the engine
+  /// time the voice starts at, as near as it is known: the note-off of a note
+  /// with a duration is counted from it.
+  static ({Duration playAt, Duration start}) _voiceStartTimes({
+    required Duration? atTime,
+    required Duration delay,
+    required Duration nowEngine,
+  }) {
+    if (atTime == null) {
+      return delay > Duration.zero
+          ? (playAt: nowEngine + delay, start: nowEngine + delay)
+          : (playAt: Duration.zero, start: nowEngine);
+    }
+    final playAt = atTime + delay;
+    return (playAt: playAt, start: playAt > nowEngine ? playAt : nowEngine);
+  }
+
+  /// The earliest start among [voices], `null` when none is known.
+  static Duration? _earliestStart(List<SoundFontVoice> voices) {
+    Duration? earliest;
+    for (final voice in voices) {
+      final start = voice.startTime;
+      if (start != null && (earliest == null || start < earliest)) {
+        earliest = start;
+      }
+    }
+    return earliest;
+  }
+
   void _activatePerVoiceFilterOnSourceIfNeeded(
     AudioSource audio, {
     Zone? zone,
@@ -1555,7 +1630,7 @@ class SoundFontPlayer {
     if (!filter.enabled) return;
 
     try {
-      final biquad = audio.filters.biquadFilter;
+      final biquad = audio.filters.biquadResonantFilter;
       if (!biquad.isActive) {
         biquad.activate();
       }
@@ -1564,21 +1639,33 @@ class SoundFontPlayer {
     }
   }
 
+  /// Sets the per-voice low-pass filter of [handle] for its zone.
+  ///
+  /// The filter belongs to [audio], which the voices of every zone playing
+  /// the same sample share. Once a zone with a filter has activated it, the
+  /// voices of a zone without one would play through it with its default
+  /// settings (a low-pass at 1 kHz): they get it fully dry instead.
   void _applyPerVoiceFilterIfNeeded(
     AudioSource audio,
     SoundHandle handle, {
     Zone? zone,
     Zone? presetZone,
   }) {
-    if (!options.enablePerVoiceFilter) return;
-    final filter = VoiceCalculator.calculateFilterParams(
-      zone: zone,
-      presetZone: presetZone,
-    );
-    if (!filter.enabled) return;
+    final filter = options.enablePerVoiceFilter
+        ? VoiceCalculator.calculateFilterParams(
+            zone: zone,
+            presetZone: presetZone,
+          )
+        : null;
 
     try {
-      final biquad = audio.filters.biquadFilter;
+      final biquad = audio.filters.biquadResonantFilter;
+      if (filter == null || !filter.enabled) {
+        if (biquad.isActive) {
+          biquad.wet(soundHandle: handle).value = 0.0;
+        }
+        return;
+      }
       if (!biquad.isActive) {
         biquad.activate();
       }
@@ -1590,6 +1677,13 @@ class SoundFontPlayer {
     }
   }
 
+  /// Schedules the attack and decay of the volume envelope of [handle],
+  /// which starts at the engine time [start] (`playAt` is the time it was
+  /// played at, see [_voiceStartTimes]).
+  ///
+  /// The note-off is not scheduled here: a note with a [duration] has it
+  /// planned with [SoundFontVoice.scheduleNoteOff], as a fade of the engine's
+  /// stop that leaves the volume alone.
   void _scheduleDahdsrStages({
     required SoundFontVoice voice,
     required SoundHandle handle,
@@ -1602,152 +1696,64 @@ class SoundFontPlayer {
       double sustainVolume,
     })
     volStages,
-    required Duration? atTime,
-    required Duration scheduledStart,
+    required Duration playAt,
+    required Duration start,
+    required Duration nowEngine,
     required Duration? duration,
-    required Duration releaseDuration,
   }) {
     final hasAttack = volStages.attack > const Duration(milliseconds: 5);
     final hasDecay =
         volStages.decay > const Duration(milliseconds: 5) &&
         (peakVolume - volStages.sustainVolume).abs() > 0.005;
 
-    if (atTime != null) {
-      if (hasAttack) {
+    if (hasAttack) {
+      if (playAt == Duration.zero) {
+        SoLoud.instance.fadeVolume(handle, peakVolume, volStages.attack);
+      } else {
         SoLoud.instance.fadeScheduled(
           handle,
-          scheduledStart,
+          start,
           peakVolume,
           volStages.attack,
         );
       }
-      if (hasDecay) {
-        final decayStart = scheduledStart + volStages.attack + volStages.hold;
-        if (duration == null || decayStart < scheduledStart + duration) {
-          if (!hasAttack && duration == null) {
-            SoLoud.instance.fadeScheduled(
-              handle,
-              decayStart,
-              volStages.sustainVolume,
-              volStages.decay,
-              thenStop: volStages.sustainVolume <= 0.0005,
-            );
-          } else {
-            final timeToDecay =
-                volStages.delay + volStages.attack + volStages.hold;
-            voice.addEnvelopeTimer(
-              Timer(timeToDecay, () {
-                if (!voice.isReleased &&
-                    SoLoud.instance.getIsValidVoiceHandle(handle)) {
-                  SoLoud.instance.fadeScheduled(
-                    handle,
-                    decayStart,
-                    volStages.sustainVolume,
-                    volStages.decay,
-                    thenStop: volStages.sustainVolume <= 0.0005,
-                  );
-                }
-              }),
-            );
-          }
-        }
-      }
-      if (duration != null) {
-        final noteOffTime = scheduledStart + duration;
-        if (!hasAttack && !hasDecay) {
-          if (releaseDuration > Duration.zero) {
-            SoLoud.instance.fadeScheduled(
-              handle,
-              noteOffTime,
-              0.0,
-              releaseDuration,
-              thenStop: true,
-            );
-          } else {
-            SoLoud.instance.stopScheduled(handle, noteOffTime);
-          }
-        } else {
-          voice.addEnvelopeTimer(
-            Timer(volStages.delay + duration, () {
-              if (!voice.isReleased &&
-                  SoLoud.instance.getIsValidVoiceHandle(handle)) {
-                if (releaseDuration > Duration.zero) {
-                  SoLoud.instance.fadeScheduled(
-                    handle,
-                    noteOffTime,
-                    0.0,
-                    releaseDuration,
-                    thenStop: true,
-                  );
-                } else {
-                  SoLoud.instance.stopScheduled(handle, noteOffTime);
-                }
-              }
-            }),
-          );
-        }
-      }
-      return;
     }
 
-    // Immediate real-time playback (atTime == null)
-    if (hasAttack) {
-      if (volStages.delay > Duration.zero) {
-        voice.addEnvelopeTimer(
-          Timer(volStages.delay, () {
-            if (!voice.isReleased &&
-                SoLoud.instance.getIsValidVoiceHandle(handle)) {
-              SoLoud.instance.fadeVolume(handle, peakVolume, volStages.attack);
-            }
-          }),
-        );
-      } else {
-        SoLoud.instance.fadeVolume(handle, peakVolume, volStages.attack);
-      }
-    }
+    if (!hasDecay) return;
+    final decayStart = start + volStages.attack + volStages.hold;
+    // A decay that would start after the note-off is never reached.
+    if (duration != null && decayStart >= start + duration) return;
 
-    if (hasDecay) {
-      final timeToDecay = volStages.delay + volStages.attack + volStages.hold;
-      if (timeToDecay > Duration.zero) {
-        voice.addEnvelopeTimer(
-          Timer(timeToDecay, () {
-            if (!voice.isReleased &&
-                SoLoud.instance.getIsValidVoiceHandle(handle)) {
-              final now = SoLoud.instance.isInitialized
-                  ? SoLoud.instance.getEngineTime()
-                  : Duration.zero;
-              SoLoud.instance.fadeScheduled(
-                handle,
-                now,
-                volStages.sustainVolume,
-                volStages.decay,
-                thenStop: volStages.sustainVolume <= 0.0005,
-              );
-            }
-          }),
-        );
-      } else {
-        final now = SoLoud.instance.isInitialized
-            ? SoLoud.instance.getEngineTime()
-            : Duration.zero;
-        SoLoud.instance.fadeScheduled(
-          handle,
-          now,
-          volStages.sustainVolume,
-          volStages.decay,
-          thenStop: volStages.sustainVolume <= 0.0005,
-        );
-      }
-    }
-
-    if (duration != null) {
-      final totalNoteHold = volStages.delay + duration;
-      voice.addEnvelopeTimer(
-        Timer(totalNoteHold, () {
-          voice.release(customRelease: releaseDuration);
-        }),
+    void startDecay() {
+      SoLoud.instance.fadeScheduled(
+        handle,
+        decayStart,
+        volStages.sustainVolume,
+        volStages.decay,
+        // The stop at the end of a decay to silence would replace an end
+        // that is already scheduled, the note-off of a note with a duration.
+        thenStop: volStages.sustainVolume <= 0.0005 && !voice.hasScheduledEnd,
       );
     }
+
+    if (!hasAttack) {
+      // Nothing else uses the volume fader of the voice: the decay can be
+      // scheduled now.
+      startDecay();
+      return;
+    }
+    // The fader runs the attack until the decay starts: a fade scheduled now
+    // would replace it.
+    final wait = decayStart - nowEngine;
+    voice.addEnvelopeTimer(
+      Timer(wait.isNegative ? Duration.zero : wait, () {
+        if (!voice.isReleased &&
+            SoLoud.instance.isInitialized &&
+            SoLoud.instance.getIsValidVoiceHandle(handle)) {
+          startDecay();
+        }
+      }),
+    );
   }
 
   /// Returns all active sound handles playing the given [sample].
@@ -1776,37 +1782,61 @@ class SoundFontPlayer {
   }
 
   void _trackVoice(int key, SoundFontVoice voice) {
-    // Dampen existing active or releasing voices for the same key to avoid voice pile-up and phase artifacts
+    // Dampen existing active or releasing voices for the same key to avoid
+    // voice pile-up and phase artifacts, when the new voice starts.
+    final dampAt = voice.startTime;
     final existing = _activeVoices[key];
     if (existing != null && existing.isNotEmpty) {
       for (final v in existing) {
-        v.release(customRelease: const Duration(milliseconds: 15));
+        v.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
       }
       existing.clear();
     }
     final releasing = _releasingVoices.remove(key);
     if (releasing != null && releasing.isNotEmpty) {
       for (final v in releasing) {
-        v.release(customRelease: const Duration(milliseconds: 15));
+        v.release(
+          customRelease: const Duration(milliseconds: 15),
+          atTime: dampAt,
+        );
       }
     }
     if (!_heldKeys.contains(key)) {
-      // Key was already released while this voice was being prepared asynchronously
+      // Key was already released while this voice was being prepared
+      // asynchronously: the note still sounds, with its release.
       final fade = voice.releaseDuration;
       final releasingList = _releasingVoices.putIfAbsent(key, () => []);
       releasingList.add(voice);
       Timer(fade + const Duration(milliseconds: 50), () {
         releasingList.remove(voice);
       });
-      voice.release();
+      voice.scheduleNoteOff(SoLoud.instance.getEngineTime());
       return;
     }
     _activeVoices.putIfAbsent(key, () => []).add(voice);
   }
 
+  /// Stops every voice of this player, fading each out over
+  /// [SoundFontVoice.stopFade], and waits for them to end.
+  Future<void> _stopAllVoices() async {
+    _heldKeys.clear();
+    final voices = <SoundFontVoice>[
+      for (final list in _activeVoices.values) ...list,
+      for (final list in _releasingVoices.values) ...list,
+    ];
+    _activeVoices.clear();
+    _releasingVoices.clear();
+    _realtimeSynth?.allNotesOff(releaseDuration: Duration.zero);
+    await Future.wait([for (final voice in voices) voice.stop()]);
+  }
+
   /// Releases all player resources and stops all playing handles.
   Future<void> dispose() async {
-    await allNotesOff();
+    // Ended before their bus and sources go, the voices do not click.
+    await _stopAllVoices();
     if (_realtimeSynth != null) {
       await _realtimeSynth!.dispose();
       _realtimeSynth = null;

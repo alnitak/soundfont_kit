@@ -137,7 +137,7 @@ void main() {
       final assetDir = p.join(Directory.current.path, 'example', 'assets');
       final midiPath = p.join(
         assetDir,
-        'Piano Sonata n14 op27 - Moonlight.mid',
+        'Piano_Sonata_n14_op27_-_Moonlight.mid',
       );
       final midiFile = File(midiPath);
 

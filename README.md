@@ -20,19 +20,20 @@ A high-performance, pure Dart reader, synthesizer, and playback engine for Sound
   - Load from Remote HTTP URLs (`SoundFontFile.fromUrl`).
 - **Dual Synthesis Engine (`SoundFontSynthMode`)**:
   - **`SoundFontSynthMode.soloudVoices` (Default)**: Plays each zone as a SoLoud `AudioSource` voice with sample-accurate `playScheduled` / `fadeScheduled` / `stopScheduled` retroactive playing-window splicing, full **6-stage DAHDSR** volume envelopes, **Exclusive Class (`exclusiveClass` / `off_by`)** voice choking, and per-voice Biquad resonant low-pass filtering.
+  - **Click-free note endings**: releases, chokes, All Sound Off and stops fade every note out with the engine's sample-accurate stop fade instead of cutting it, and each zone of a layered preset ends with its own release.
   - **`SoundFontSynthMode.realtimeIsolateSynth`**: Synthesizes polyphonic voices inside a dedicated background worker isolate (`RealtimeSoundFontSynthesizer` via `SoLoudIsolate` + `RealtimeStreamFeeder`) with zero-GC native buffers, per-voice Cytomic TPT resonant State-Variable Filters (SVF), 6-stage Volume & Modulation DAHDSR envelopes, ModLFO, and VibLFO across all platforms (including Web).
   - **Stereo Channel Joining**: Automatically interleaves paired Left and Right 16-bit PCM channels into true 2-channel stereo streams with centered mixer balance.
   - **Dynamic Unified Sustain & Release Control**:
     - **Unified Sustain (`sustain`)**: Single master control (`0.0` to `10.0`, default `1.0`) that automatically scales authentic envelopes on SoundFonts that have them, and scales clean fallback release decay on ones that don't.
     - **Fallback Sustain Time (`sustainTime`)**: Configures base fallback release duration (e.g. `0.2s`) for instruments or samples lacking a native release envelope.
-    - **Staccato Mode (`sustain: 0.0`)**: Cuts off sound immediately upon key release across all SoundFonts.
+    - **Staccato Mode (`sustain: 0.0`)**: Ends notes almost at once upon key release across all SoundFonts (a 5 ms fade, so they do not click).
 - **Sample Preloading**:
   - Preload all samples into memory upfront (`preloadAll`) for instant zero-latency playback, or stream them on-demand via `SampleStreamer`.
   - Granular preloading per preset (`preloadPreset`) or per instrument (`preloadInstrument`) with real-time progress callbacks.
 - **Global & Per-Bus Audio DSP Filter Racks (`SoundFontFilterRack`)**:
   - Unified filter controller (`SoundFontFilterRack.global()` and `SoundFontFilterRack.forBus(Bus)`) supporting **Freeverb**, **Echo/Delay**, **Biquad Resonant Filter**, **Flanger**, **Bass Boost**, **Lo-Fi**, **Wave Shaper**, **Compressor**, **Limiter**, **Parametric EQ**, **Pitch Shift**, **Amplitude Modulator**, and **8 Custom C++/Web/VST3 Filter Slots (`customSlot0`..`customSlot7`)** with C++ parameter fades (`fadeParameter`) and LFO oscillation (`oscillateParameter`).
 - **Multi-Channel MIDI Sequencer & Desktop VST3 Hosting (`MidiPlayer` & `SoundFontVst3Manager`)**:
-  - Standard MIDI File (`SMF 0 & 1` and `RIFF/RMID`) parser and 16-channel sequencer with lazy per-channel SoLoud mixing `Bus` routing (`CC 1` Mod Wheel, `CC 91` Reverb Send, `CC 93` Chorus Send), real-time chord detection, and synchronized karaoke lyrics.
+  - Standard MIDI File (`SMF 0 & 1` and `RIFF/RMID`) parser and 16-channel sequencer with lazy per-channel SoLoud mixing `Bus` routing (`CC 1` Mod Wheel, `CC 91` Reverb Send, `CC 93` Chorus Send), real-time chord detection, synchronized karaoke lyrics, and **external `0xF8` MIDI Clock Slave sync** (`MidiClockSlave` + `MidiClockSimulator`).
   - **Desktop VST3 Hosting (`macOS`, `Windows`, `Linux`)**: Scan `.vst3` plugin bundles, insert VST3 Audio Effects into global or per-channel custom filter slots (`0..7`), assign VST3 Virtual Instruments (`Vst3InstrumentPlugin`) to any MIDI channel alongside SoundFont channels, and open native OS plugin editor windows (`openEditorWindow`).
 
 ---
@@ -45,8 +46,8 @@ Add `soundfont_kit` and `flutter_soloud` to your `pubspec.yaml`:
 dependencies:
   flutter:
     sdk: flutter
-  soundfont_kit: ^1.2.0
-  flutter_soloud: ^4.0.0
+  soundfont_kit: ^1.3.0
+  flutter_soloud: ^5.6.1
 ```
 
 Initialize the `flutter_soloud` audio engine prior to playback (e.g. in your `main()` function):
@@ -181,7 +182,7 @@ player.sustain = 1.0;
 // > 1.0 = Extended sustain (simulates holding a piano damper/sustain pedal):
 player.sustain = 2.5;
 
-// 0.0 = Staccato (instant cutoff on key release):
+// 0.0 = Staccato (ends the note almost at once on key release, without a click):
 player.sustain = 0.0;
 
 // Optional: customize the base fallback release duration for non-envelope samples:
@@ -197,8 +198,8 @@ Manage polyphonic notes and chords with `noteOn` and `noteOff`:
 ```dart
 // Note ON: triggers preset playback and tracks active voices
 final voice = await player.noteOn(
+  64, // E4
   preset: preset,
-  key: 64, // E4
   velocity: 110,
 );
 
@@ -207,6 +208,9 @@ await player.noteOff(64);
 
 // Or stop all playing notes at once:
 await player.allNotesOff();
+
+// Played with a duration, a note releases by itself, sample-accurately:
+await player.noteOn(67, preset: preset, duration: const Duration(milliseconds: 500));
 ```
 
 ---
@@ -237,7 +241,8 @@ Use `SoundFontFilterRack` (aliased as `SoundFontGlobalFilters`) to apply, fade, 
 // Master filter rack (or SoundFontFilterRack.forBus(bus) for a specific Bus):
 const filters = SoundFontFilterRack.global();
 
-// Activate Freeverb (Reverb) and Limiter:
+// Activate Freeverb (Reverb) and Limiter. Filters fade in and out over 30 ms,
+// so switching them does not click (pass `fade: Duration.zero` to switch at once):
 filters.toggle(SoundFontFilterType.freeverb, true);
 filters.toggle(SoundFontFilterType.limiter, true);
 
@@ -304,6 +309,15 @@ await midiPlayer.play();
 await midiPlayer.pause();
 await midiPlayer.seek(const Duration(seconds: 45));
 await midiPlayer.stop();
+
+// 7. Optional: Sync MidiPlayer in Slave mode to external 0xF8 MIDI Clock bytes
+// (or test without external MIDI hardware using MidiClockSimulator):
+final clockSim = MidiClockSimulator(
+  bpm: 128.0,
+  jitterMs: 1.0,
+  onSendByte: (byte, ts) => midiPlayer.feedMidiClockByte(byte, timestampUs: ts),
+);
+clockSim.start(); // Emits 0xFA Start + 24-PPQ 0xF8 pulses
 ```
 
 > **Desktop VST3 Setup Note:** To enable VST3 hosting on macOS, Windows, and Linux, add `enable_vst3: true` under `hooks.user_defines.flutter_soloud` in your app's `pubspec.yaml`. On **macOS**, also set `com.apple.security.app-sandbox` to `false` and `com.apple.security.cs.disable-library-validation` to `true` in `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` (and optionally `NSDocumentsFolderUsageDescription` in `macos/Runner/Info.plist`) so the app can scan `/Library/Audio/Plug-Ins/VST3` and load third-party `.vst3` bundles.
@@ -312,9 +326,9 @@ await midiPlayer.stop();
 
 ## Example App Capabilities
 
-The included [`example/`](example) directory contains two full demonstration apps (`lib/main_full.dart` and `lib/main_midi.dart`) featuring:
+The included [`example/`](example) directory contains two full demonstration apps (`lib/main_soundfonts.dart` and `lib/main_midi.dart`) featuring:
 
-1. **Interactive SoundFont Inspector (`main_full.dart`)**:
+1. **Interactive SoundFont Inspector (`main_soundfonts.dart`)**:
    - Tree inspector for Presets, Instruments, Generator Zones, and Raw Sample descriptors.
    - Embedded audio waveform visualization widget (`SampleWaveform`) with real-time playhead tracking and `loopStart`/`loopEnd` markers.
    - **Synth Mode Selector**: Switch live between `Voices DAHDSR` (`SoundFontSynthMode.soloudVoices`) and `Isolate SVF` (`SoundFontSynthMode.realtimeIsolateSynth`).
@@ -329,7 +343,7 @@ To run the example apps:
 
 ```bash
 cd example
-flutter run -t lib/main_full.dart
+flutter run -t lib/main_soundfonts.dart
 # or for the 16-channel MIDI DAW:
 flutter run -t lib/main_midi.dart
 ```

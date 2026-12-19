@@ -2,6 +2,8 @@
 
 import 'package:flutter_soloud/flutter_soloud.dart';
 
+import 'filter_fades.dart';
+
 /// Available audio filter types for SoundFont playback (Master or Per-Bus).
 enum SoundFontFilterType {
   /// Algorithmic room and hall reverberation (Freeverb).
@@ -289,7 +291,7 @@ class SoundFontGlobalFilters {
   /// Whether this filter rack targets a mixing [Bus] rather than the global output.
   bool get isBusScoped => bus != null;
 
-  dynamic _resolveFilterBase(SoundFontFilterType type) {
+  FilterBase _resolveFilterBase(SoundFontFilterType type) {
     final b = bus;
     if (b != null) {
       final f = b.filters;
@@ -298,7 +300,7 @@ class SoundFontGlobalFilters {
       return switch (type) {
         SoundFontFilterType.freeverb => f.freeverbFilter,
         SoundFontFilterType.echo => f.echoFilter,
-        SoundFontFilterType.biquad => f.biquadFilter,
+        SoundFontFilterType.biquad => f.biquadResonantFilter,
         SoundFontFilterType.flanger => f.flangerFilter,
         SoundFontFilterType.bassBoost => f.bassBoostFilter,
         SoundFontFilterType.lofi => f.lofiFilter,
@@ -352,39 +354,48 @@ class SoundFontGlobalFilters {
   }
 
   /// Checks whether a specific filter is currently active on this scope.
+  ///
+  /// A filter fading out after `toggle(type, false)` is no longer active.
   bool isActive(SoundFontFilterType type) {
     if (!SoLoud.instance.isInitialized) return false;
     if (bus != null && !bus!.isActive) return false;
     try {
-      return _resolveFilterBase(type).isActive as bool;
+      return FilterFades.isOn(_resolveFilterBase(type));
     } catch (_) {
       return false;
     }
   }
 
   /// Toggles activation of a filter safely by verifying current active state.
-  void toggle(SoundFontFilterType type, bool active) {
+  ///
+  /// The filter fades in or out over [fade] (30 ms by default), so that
+  /// switching it does not click; [Duration.zero] switches it at once. Turned back on during its
+  /// fade out, a filter keeps its place and its parameters.
+  void toggle(
+    SoundFontFilterType type,
+    bool active, {
+    Duration fade = filterSwitchFade,
+  }) {
     if (!SoLoud.instance.isInitialized) return;
     if (bus != null && !bus!.isActive) return;
-    final isCurrentlyActive = isActive(type);
-    if (active == isCurrentlyActive) return;
 
     try {
       final filter = _resolveFilterBase(type);
       if (active) {
-        filter.activate();
+        FilterFades.activate(filter, fade: fade);
       } else {
-        filter.deactivate();
+        FilterFades.deactivate(filter, fade: fade).catchError((_) {});
       }
     } catch (_) {}
   }
 
-  /// Deactivates all active filters on this scope.
-  void deactivateAll() {
+  /// Deactivates all active filters on this scope, fading each out over
+  /// [fade] (see [toggle]).
+  void deactivateAll({Duration fade = filterSwitchFade}) {
     if (!SoLoud.instance.isInitialized) return;
     for (final type in SoundFontFilterType.values) {
       if (isActive(type)) {
-        toggle(type, false);
+        toggle(type, false, fade: fade);
       }
     }
   }
@@ -559,7 +570,7 @@ class SoundFontGlobalFilters {
           defaultValue: g.biquadResonantFilter.queryFrequency.def,
           unit: 'Hz',
           resolveParam: () => b != null
-              ? b.filters.biquadFilter.frequency()
+              ? b.filters.biquadResonantFilter.frequency()
               : g.biquadResonantFilter.frequency,
         ),
         FilterParameterInfo.fromParam(
@@ -570,7 +581,7 @@ class SoundFontGlobalFilters {
           defaultValue: g.biquadResonantFilter.queryResonance.def,
           unit: 'Q',
           resolveParam: () => b != null
-              ? b.filters.biquadFilter.resonance()
+              ? b.filters.biquadResonantFilter.resonance()
               : g.biquadResonantFilter.resonance,
         ),
         FilterParameterInfo.fromParam(
@@ -581,7 +592,7 @@ class SoundFontGlobalFilters {
           defaultValue: g.biquadResonantFilter.queryWet.def,
           unit: '%',
           resolveParam: () => b != null
-              ? b.filters.biquadFilter.wet()
+              ? b.filters.biquadResonantFilter.wet()
               : g.biquadResonantFilter.wet,
         ),
       ],

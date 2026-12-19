@@ -1,6 +1,6 @@
 ---
 name: soundfont-kit-playback
-version: 2
+version: 3
 description: Polyphonic playback, synthesis modes (SoLoud Voices vs. Worker-Isolate Realtime Synthesizer), 6-stage DAHDSR envelopes, Exclusive Class voice choking, per-voice resonant filter, and interactive keyboard note-on/note-off with soundfont_kit. Use when the user asks how to play notes, choose a synthesis mode, configure hi-hat choking, implement a piano keyboard, or play chords.
 ---
 
@@ -46,8 +46,8 @@ For virtual piano keyboards, touch interfaces, or MIDI controller events, use `n
 ```dart
 // Note ON: MIDI key 60 (Middle C), velocity 100 (1..127)
 final voice = await player.noteOn(
+  60,
   preset: preset,
-  key: 60,
   velocity: 100,
 );
 
@@ -59,7 +59,7 @@ await player.allNotesOff();
 ```
 
 ### Exclusive Class / Hi-Hat Choking (`exclusiveClass` / `off_by`)
-Both `soloudVoices` and `realtimeIsolateSynth` automatically honor SF2 Generator 57 (`exclusiveClass`) and SFZ `group` / `off_by` opcodes. Triggering a closed hi-hat immediately chokes any open hi-hat in the same exclusive group with a fast 5 ms click-free fade.
+Both `soloudVoices` and `realtimeIsolateSynth` automatically honor SF2 Generator 57 (`exclusiveClass`) and SFZ `group` / `off_by` opcodes. Triggering a closed hi-hat immediately chokes any open hi-hat in the same exclusive group with a fast 6 ms click-free fade, at the time the new note starts.
 
 ---
 
@@ -69,7 +69,7 @@ Both `soloudVoices` and `realtimeIsolateSynth` automatically honor SF2 Generator
 // Play a C Major Triad (C4, E4, G4)
 final chordKeys = [60, 64, 67];
 for (final key in chordKeys) {
-  await player.noteOn(preset: preset, key: key, velocity: 90);
+  await player.noteOn(key, preset: preset, velocity: 90);
 }
 
 // Release chord after 1.5 seconds
@@ -89,8 +89,11 @@ Each note trigger returns a `SoundFontVoice` controlling that specific playing i
 // Smooth release fade (using envelope duration or custom override):
 await voice.release(customRelease: const Duration(milliseconds: 300));
 
-// Immediate abrupt stop:
+// Stop at once, with a 10 ms anti-click fade (completes when the voice has ended):
 await voice.stop();
+
+// A note with a known length: the release starts by itself at startTime + duration.
+voice.scheduleNoteOff(startTime + const Duration(milliseconds: 500));
 
 // Real-time modulation on sounding voices:
 voice.applyPitchBend(1.059463); // +1 semitone

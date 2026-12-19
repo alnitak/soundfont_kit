@@ -5,7 +5,7 @@ import 'package:soundfont_kit/soundfont_kit.dart';
 
 void main() {
   final assetDir = p.join(Directory.current.path, 'example', 'assets');
-  final midiPath = p.join(assetDir, 'Piano Sonata n14 op27 - Moonlight.mid');
+  final midiPath = p.join(assetDir, 'Piano_Sonata_n14_op27_-_Moonlight.mid');
   final sf2Path = p.join(assetDir, 'RatAttack.sf2');
 
   group('MidiTimeline Tests', () {

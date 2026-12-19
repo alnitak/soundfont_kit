@@ -939,8 +939,28 @@ class RealtimeSoundFontSynthesizer {
     _feeder?.sendMessage({'type': 'modWheel', 'cents': cents});
   }
 
+  /// Fades out and stops the voice that plays the synthesizer's output
+  /// stream, and waits for it to end. The next note starts it again.
+  Future<void> stopOutput({
+    Duration fadeOut = const Duration(milliseconds: 10),
+  }) async {
+    final h = _playHandle;
+    if (h == null ||
+        !SoLoud.instance.isInitialized ||
+        !SoLoud.instance.getIsValidVoiceHandle(h)) {
+      return;
+    }
+    try {
+      await SoLoud.instance.stop(h, fadeOut: fadeOut);
+    } catch (_) {}
+    // Kept until the voice has ended: a note played during the fade does not
+    // start a second voice of the same stream.
+    if (_playHandle == h) _playHandle = null;
+  }
+
   /// Stops and disposes the background isolate and stream.
   Future<void> dispose() async {
+    await stopOutput();
     final f = _feeder;
     _feeder = null;
     if (f != null) {

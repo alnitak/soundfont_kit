@@ -1,6 +1,6 @@
 ---
 name: soundfont-kit-idioms
-version: 1
+version: 2
 description: Core mental model and architecture of soundfont_kit — the SoundFontFile vs SoundFontPlayer separation, SoLoud.instance lifecycle, voice limits (setMaxActiveVoiceCount), minimal working example, and common traps. Use when the user asks how soundfont_kit works, how to get started, how to set up the audio engine, or to debug voice stealing and initialization issues.
 ---
 
@@ -42,8 +42,8 @@ Future<void> main() async {
   // 4. Play notes: Note ON (Middle C = MIDI key 60, velocity 100)
   final preset = sf.presets.first;
   final voice = await player.noteOn(
+    60,
     preset: preset,
-    key: 60,
     velocity: 100,
   );
 
@@ -74,7 +74,7 @@ Future<void> main() async {
 
 3. **`SoundFontVoice`** (Playing Note Instance):
    - Encapsulates one or more playing `SoundHandle` and `AudioSource` instances triggered for a note (e.g., layered instrument zones or stereo pairs).
-   - Exposes note-off `release()`, immediate `stop()`, or sample-accurate engine clock operations (`stopScheduled`, `fadeScheduled`).
+   - Exposes note-off `release()`, `stop()` (a 10 ms anti-click fade), or sample-accurate engine clock operations (`scheduleNoteOff`, `stopScheduled`, `fadeScheduled`). A voice never ends with a cut: every release, choke and stop is a fade of the engine's stop, separate from the volume envelope.
 
 ---
 
@@ -127,7 +127,7 @@ void dispose() {
 - **Keeping the default 16 voice cap**: Playing chords with a sustain pedal will silently steal older notes. Always call `SoLoud.instance.setMaxActiveVoiceCount(128)`.
 - **Calling `SoundFontFile.fromFile` on Web**: The web platform has no direct filesystem access. Use `fromAsset`, `fromBytes`, or `fromUrl` on Web.
 - **Forgetting `player.dispose()`**: Holding active players indefinitely retains cached decoded sample buffers in RAM. Call `dispose()` when switching soundbanks or tearing down widgets.
-- **Mismatched `noteOn` and `noteOff` keys**: `noteOff(key)` matches the exact integer MIDI key number (0..127) used in `noteOn(..., key: key)`. If keys do not match, the voice continues playing until natural loop completion.
+- **Mismatched `noteOn` and `noteOff` keys**: `noteOff(key)` matches the exact integer MIDI key number (0..127) used in `noteOn(key, ...)`. If keys do not match, the voice continues playing until natural loop completion.
 
 ---
 
