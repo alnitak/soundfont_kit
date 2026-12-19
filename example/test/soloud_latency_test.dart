@@ -2,6 +2,7 @@
 
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:soundfont_kit/soundfont_kit.dart';
@@ -140,188 +141,182 @@ void main() {
       await SoLoud.instance.disposeSource(sound);
     });
 
-    test(
-      'Captures PCM mixer output and verifies SoundFont preset note onset latency',
-      () async {
-        const sampleRate = 44100;
-        const bufferSize = 8192;
-        const devicePeriod = 256;
-        const renderAhead = 8192;
+    test('Captures PCM mixer output and verifies SoundFont preset note onset latency', () async {
+      const sampleRate = 44100;
+      const bufferSize = 8192;
+      const devicePeriod = 256;
+      const renderAhead = 8192;
 
-        await SoLoud.instance.init(
-          sampleRate: sampleRate,
-          bufferSize: bufferSize,
-          devicePeriodFrames: devicePeriod,
-          renderAheadFrames: renderAhead,
-        );
+      await SoLoud.instance.init(
+        sampleRate: sampleRate,
+        bufferSize: bufferSize,
+        devicePeriodFrames: devicePeriod,
+        renderAheadFrames: renderAhead,
+      );
 
-        expect(File(sfPath).existsSync(), isTrue);
-        final sf = await SoundFontFile.fromFile(sfPath);
-        final player = sf.createPlayer();
+      expect(File(sfPath).existsSync(), isTrue);
+      final sf = await SoundFontFile.fromFile(sfPath);
+      final player = sf.createPlayer();
 
-        final capturedFloats = <double>[];
-        final streamSubscription = SoLoud.instance
-            .startMixerOutputStream(
-              format: MixerOutputFormat.pcmF32le,
-              sampleRate: sampleRate,
-              channels: 2,
-              notificationThresholdBytes: 256 * 4 * 2,
-            )
-            .listen((uint8Data) {
-              final floatList = Float32List.sublistView(uint8Data);
-              capturedFloats.addAll(floatList);
-            });
+      final capturedFloats = <double>[];
+      final streamSubscription = SoLoud.instance
+          .startMixerOutputStream(
+            format: MixerOutputFormat.pcmF32le,
+            sampleRate: sampleRate,
+            channels: 2,
+            notificationThresholdBytes: 256 * 4 * 2,
+          )
+          .listen((uint8Data) {
+            final floatList = Float32List.sublistView(uint8Data);
+            capturedFloats.addAll(floatList);
+          });
 
-        // Let the engine spin up and record baseline silence
-        await Future.delayed(const Duration(milliseconds: 100));
+      // Let the engine spin up and record baseline silence
+      await Future.delayed(const Duration(milliseconds: 100));
 
-        final framesBeforePlay = capturedFloats.length ~/ 2;
+      final framesBeforePlay = capturedFloats.length ~/ 2;
 
-        // Play SoundFont note
-        final voice = await player.playPreset(
-          sf.presets.first,
-          key: 60,
-          velocity: 100,
-        );
-        expect(voice.handles, isNotEmpty);
+      // Play SoundFont note
+      final voice = await player.playPreset(
+        sf.presets.first,
+        key: 60,
+        velocity: 100,
+      );
+      expect(voice.handles, isNotEmpty);
 
-        // Collect audio for 300 ms
-        await Future.delayed(const Duration(milliseconds: 300));
+      // Collect audio for 300 ms
+      await Future.delayed(const Duration(milliseconds: 300));
 
-        SoLoud.instance.stopMixerOutputStream();
-        await streamSubscription.cancel();
+      SoLoud.instance.stopMixerOutputStream();
+      await streamSubscription.cancel();
 
-        final totalStereoFrames = capturedFloats.length ~/ 2;
-        int? audibleFrameIndex;
-        double peakAmplitude = 0.0;
+      final totalStereoFrames = capturedFloats.length ~/ 2;
+      int? audibleFrameIndex;
+      double peakAmplitude = 0.0;
 
-        for (int f = framesBeforePlay; f < totalStereoFrames; f++) {
-          final left = capturedFloats[f * 2].abs();
-          final right = capturedFloats[f * 2 + 1].abs();
-          final maxAmp = left > right ? left : right;
-          if (maxAmp > peakAmplitude) {
-            peakAmplitude = maxAmp;
-          }
-          if (maxAmp > 0.05 && audibleFrameIndex == null) {
-            audibleFrameIndex = f;
-          }
+      for (int f = framesBeforePlay; f < totalStereoFrames; f++) {
+        final left = capturedFloats[f * 2].abs();
+        final right = capturedFloats[f * 2 + 1].abs();
+        final maxAmp = left > right ? left : right;
+        if (maxAmp > peakAmplitude) {
+          peakAmplitude = maxAmp;
         }
+        if (maxAmp > 0.05 && audibleFrameIndex == null) {
+          audibleFrameIndex = f;
+        }
+      }
 
-        print('=== SoundFont Preset PCM Capture Results ===');
-        print('Frames before playPreset(): $framesBeforePlay');
-        print('Peak amplitude detected: ${peakAmplitude.toStringAsFixed(3)}');
+      print('=== SoundFont Preset PCM Capture Results ===');
+      print('Frames before playPreset(): $framesBeforePlay');
+      print('Peak amplitude detected: ${peakAmplitude.toStringAsFixed(3)}');
 
-        expect(
-          audibleFrameIndex,
-          isNotNull,
-          reason: 'SoundFont note must be audible in the output',
-        );
+      expect(
+        audibleFrameIndex,
+        isNotNull,
+        reason: 'SoundFont note must be audible in the output',
+      );
 
-        final onsetFramesAfterPlay = audibleFrameIndex! - framesBeforePlay;
-        final onsetLatencyMs = (onsetFramesAfterPlay / sampleRate) * 1000.0;
+      final onsetFramesAfterPlay = audibleFrameIndex! - framesBeforePlay;
+      final onsetLatencyMs = (onsetFramesAfterPlay / sampleRate) * 1000.0;
 
+      print(
+        'SoundFont Note onset delay: $onsetFramesAfterPlay frames (${onsetLatencyMs.toStringAsFixed(2)} ms)',
+      );
+
+      await player.dispose();
+    });
+
+    test('Captures PCM mixer output for preloaded SoundFont preset and rapid note triggers', () async {
+      const sampleRate = 44100;
+      const bufferSize = 8192;
+      const devicePeriod = 256;
+      const renderAhead = 8192;
+
+      await SoLoud.instance.init(
+        sampleRate: sampleRate,
+        bufferSize: bufferSize,
+        devicePeriodFrames: devicePeriod,
+        renderAheadFrames: renderAhead,
+      );
+
+      final sf = await SoundFontFile.fromFile(sfPath);
+      final player = sf.createPlayer();
+
+      // Preload the preset upfront (user choice / explicit preload)
+      await player.preloadPreset(sf.presets.first);
+
+      final capturedFloats = <double>[];
+      final streamSubscription = SoLoud.instance
+          .startMixerOutputStream(
+            format: MixerOutputFormat.pcmF32le,
+            sampleRate: sampleRate,
+            channels: 2,
+            notificationThresholdBytes: 256 * 4 * 2,
+          )
+          .listen((uint8Data) {
+            final floatList = Float32List.sublistView(uint8Data);
+            capturedFloats.addAll(floatList);
+          });
+
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      final framesBeforeNote1 = capturedFloats.length ~/ 2;
+      final v1 = await player.playPreset(
+        sf.presets.first,
+        key: 60,
+        velocity: 100,
+      );
+      expect(v1.handles, isNotEmpty);
+
+      // Play note 64 after 50 ms
+      await Future.delayed(const Duration(milliseconds: 50));
+      final framesBeforeNote2 = capturedFloats.length ~/ 2;
+      final v2 = await player.playPreset(
+        sf.presets.first,
+        key: 64,
+        velocity: 100,
+      );
+      expect(v2.handles, isNotEmpty);
+
+      // Collect audio for 200 ms
+      await Future.delayed(const Duration(milliseconds: 200));
+
+      SoLoud.instance.stopMixerOutputStream();
+      await streamSubscription.cancel();
+
+      final totalFrames = capturedFloats.length ~/ 2;
+      int? onset1;
+      int? onset2;
+
+      for (int f = framesBeforeNote1; f < totalFrames; f++) {
+        final maxAmp = capturedFloats[f * 2].abs();
+        if (maxAmp > 0.05 && onset1 == null) {
+          onset1 = f;
+        }
+      }
+
+      for (int f = framesBeforeNote2; f < totalFrames; f++) {
+        final maxAmp = capturedFloats[f * 2].abs();
+        if (maxAmp > 0.05 && onset2 == null) {
+          onset2 = f;
+        }
+      }
+
+      print('=== Preloaded SoundFont Preset Note Latency Results ===');
+      if (onset1 != null) {
+        final delay1 = ((onset1 - framesBeforeNote1) / sampleRate) * 1000.0;
         print(
-          'SoundFont Note onset delay: $onsetFramesAfterPlay frames (${onsetLatencyMs.toStringAsFixed(2)} ms)',
+          'Note 1 (C4) onset delay: ${onset1 - framesBeforeNote1} frames (${delay1.toStringAsFixed(2)} ms)',
         );
-
-        await player.dispose();
-      },
-    );
-
-    test(
-      'Captures PCM mixer output for preloaded SoundFont preset and rapid note triggers',
-      () async {
-        const sampleRate = 44100;
-        const bufferSize = 8192;
-        const devicePeriod = 256;
-        const renderAhead = 8192;
-
-        await SoLoud.instance.init(
-          sampleRate: sampleRate,
-          bufferSize: bufferSize,
-          devicePeriodFrames: devicePeriod,
-          renderAheadFrames: renderAhead,
+      }
+      if (onset2 != null) {
+        final delay2 = ((onset2 - framesBeforeNote2) / sampleRate) * 1000.0;
+        print(
+          'Note 2 (E4) onset delay: ${onset2 - framesBeforeNote2} frames (${delay2.toStringAsFixed(2)} ms)',
         );
+      }
 
-        final sf = await SoundFontFile.fromFile(sfPath);
-        final player = sf.createPlayer();
-
-        // Preload the preset upfront (user choice / explicit preload)
-        await player.preloadPreset(sf.presets.first);
-
-        final capturedFloats = <double>[];
-        final streamSubscription = SoLoud.instance
-            .startMixerOutputStream(
-              format: MixerOutputFormat.pcmF32le,
-              sampleRate: sampleRate,
-              channels: 2,
-              notificationThresholdBytes: 256 * 4 * 2,
-            )
-            .listen((uint8Data) {
-              final floatList = Float32List.sublistView(uint8Data);
-              capturedFloats.addAll(floatList);
-            });
-
-        await Future.delayed(const Duration(milliseconds: 100));
-
-        final framesBeforeNote1 = capturedFloats.length ~/ 2;
-        final v1 = await player.playPreset(
-          sf.presets.first,
-          key: 60,
-          velocity: 100,
-        );
-        expect(v1.handles, isNotEmpty);
-
-        // Play note 64 after 50 ms
-        await Future.delayed(const Duration(milliseconds: 50));
-        final framesBeforeNote2 = capturedFloats.length ~/ 2;
-        final v2 = await player.playPreset(
-          sf.presets.first,
-          key: 64,
-          velocity: 100,
-        );
-        expect(v2.handles, isNotEmpty);
-
-        // Collect audio for 200 ms
-        await Future.delayed(const Duration(milliseconds: 200));
-
-        SoLoud.instance.stopMixerOutputStream();
-        await streamSubscription.cancel();
-
-        final totalFrames = capturedFloats.length ~/ 2;
-        int? onset1;
-        int? onset2;
-
-        for (int f = framesBeforeNote1; f < totalFrames; f++) {
-          final maxAmp = capturedFloats[f * 2].abs();
-          if (maxAmp > 0.05 && onset1 == null) {
-            onset1 = f;
-          }
-        }
-
-        for (int f = framesBeforeNote2; f < totalFrames; f++) {
-          final maxAmp = capturedFloats[f * 2].abs();
-          if (maxAmp > 0.05 && onset2 == null) {
-            onset2 = f;
-          }
-        }
-
-        print('=== Preloaded SoundFont Preset Note Latency Results ===');
-        if (onset1 != null) {
-          final delay1 = ((onset1 - framesBeforeNote1) / sampleRate) * 1000.0;
-          print(
-            'Note 1 (C4) onset delay: ${onset1 - framesBeforeNote1} frames (${delay1.toStringAsFixed(2)} ms)',
-          );
-        }
-        if (onset2 != null) {
-          final delay2 = ((onset2 - framesBeforeNote2) / sampleRate) * 1000.0;
-          print(
-            'Note 2 (E4) onset delay: ${onset2 - framesBeforeNote2} frames (${delay2.toStringAsFixed(2)} ms)',
-          );
-        }
-
-        await player.dispose();
-      },
-    );
+      await player.dispose();
+    });
   });
 }

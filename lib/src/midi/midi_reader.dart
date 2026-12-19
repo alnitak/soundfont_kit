@@ -5,6 +5,7 @@ import '../utils/file_utils.dart'
     if (dart.library.js_interop) '../utils/file_utils_web.dart';
 
 import 'package:flutter/services.dart' show rootBundle;
+
 import 'midi_models.dart';
 
 /// High-performance binary parser for Standard MIDI Files (SMF format 0, 1, 2).

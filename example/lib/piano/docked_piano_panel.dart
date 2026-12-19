@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:soundfont_kit/soundfont_kit.dart';
+
 import 'piano_keyboard.dart';
 import 'rotary_knob.dart';
 
@@ -515,8 +516,7 @@ class _DockedPianoPanelState extends State<DockedPianoPanel> {
                                 widget.player!.options.synthMode ==
                                 SoundFontSynthMode.realtimeIsolateSynth,
                             visualDensity: VisualDensity.compact,
-                            tooltip:
-                                'Toggle between SoLoud Voice Handles (6-stage DAHDSR) and Worker-Isolate Real-Time Synthesizer (SVF + ModEnv + LFO)',
+                            tooltip: 'Toggle between SoLoud Voice Handles (6-stage DAHDSR) and Worker-Isolate Real-Time Synthesizer (SVF + ModEnv + LFO)',
                             onSelected: (useIsolate) {
                               setState(() {
                                 _synthMode = useIsolate

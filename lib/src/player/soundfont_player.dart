@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
+
 import '../models/instrument.dart';
 import '../models/preset.dart';
 import '../models/sample_info.dart';

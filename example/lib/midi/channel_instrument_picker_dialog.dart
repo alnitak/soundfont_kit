@@ -359,9 +359,8 @@ class _ChannelInstrumentPickerDialogState
                           margin: const EdgeInsets.symmetric(vertical: 2),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? const Color(
-                                    0xFF6C63FF,
-                                  ).withValues(alpha: 0.25)
+                                ? const Color(0xFF6C63FF)
+                                      .withValues(alpha: 0.25)
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
@@ -449,9 +448,8 @@ class _ChannelInstrumentPickerDialogState
                   ),
                   onPressed: _selectedPreset != null
                       ? () {
-                          Navigator.of(
-                            context,
-                          ).pop((_selectedPlayer, _selectedPreset, false));
+                          Navigator.of(context)
+                              .pop((_selectedPlayer, _selectedPreset, false));
                         }
                       : null,
                 ),

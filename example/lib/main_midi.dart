@@ -1880,8 +1880,7 @@ class _MidiPlayerScreenState extends State<MidiPlayerScreen> {
                 selected: _useExternalClockSim,
                 selectedColor: const Color(0xFF00E5FF).withAlpha(45),
                 visualDensity: VisualDensity.compact,
-                tooltip:
-                    'Simulate an external 0xF8 MIDI Clock master (24 PPQ) driving MidiPlayer in Slave mode',
+                tooltip: 'Simulate an external 0xF8 MIDI Clock master (24 PPQ) driving MidiPlayer in Slave mode',
                 onSelected: (enabled) {
                   setState(() {
                     _useExternalClockSim = enabled;

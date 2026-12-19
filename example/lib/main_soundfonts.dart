@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:soundfont_kit/soundfont_kit.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:logging/logging.dart';
+
 import 'piano/docked_piano_panel.dart';
 import 'piano/sample_waveform.dart';
 
@@ -925,9 +926,8 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
                     const SizedBox(width: 8),
                     Text(
                       '${(_preloadProgress * 100).toStringAsFixed(0)}%',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(fontWeight: FontWeight.bold),
                     ),
                   ],
                 )
@@ -994,13 +994,11 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
             _selectedTarget?.preset?.program == preset.program;
 
         return ExpansionTile(
-          backgroundColor: Theme.of(
-            context,
-          ).colorScheme.primaryContainer.withValues(alpha: 0.12),
+          backgroundColor: Theme.of(context).colorScheme.primaryContainer
+              .withValues(alpha: 0.12),
           collapsedBackgroundColor: isSelected
-              ? Theme.of(
-                  context,
-                ).colorScheme.primaryContainer.withValues(alpha: 0.22)
+              ? Theme.of(context).colorScheme.primaryContainer
+                    .withValues(alpha: 0.22)
               : null,
           shape: isSelected
               ? RoundedRectangleBorder(
@@ -1070,9 +1068,8 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
             return ListTile(
               dense: true,
               selected: isZoneSelected,
-              selectedTileColor: Theme.of(
-                context,
-              ).colorScheme.primaryContainer.withValues(alpha: 0.15),
+              selectedTileColor: Theme.of(context).colorScheme.primaryContainer
+                  .withValues(alpha: 0.15),
               onTap: () {
                 _player?.stopMixerOutput();
                 setState(() {
@@ -1136,13 +1133,11 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
                 _selectedTarget?.instrument?.name == inst.name);
 
         return ExpansionTile(
-          backgroundColor: Theme.of(
-            context,
-          ).colorScheme.primaryContainer.withValues(alpha: 0.12),
+          backgroundColor: Theme.of(context).colorScheme.primaryContainer
+              .withValues(alpha: 0.12),
           collapsedBackgroundColor: isSelected
-              ? Theme.of(
-                  context,
-                ).colorScheme.primaryContainer.withValues(alpha: 0.22)
+              ? Theme.of(context).colorScheme.primaryContainer
+                    .withValues(alpha: 0.22)
               : null,
           shape: isSelected
               ? RoundedRectangleBorder(
@@ -1212,9 +1207,8 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
             return ListTile(
               dense: true,
               selected: isZoneSelected,
-              selectedTileColor: Theme.of(
-                context,
-              ).colorScheme.primaryContainer.withValues(alpha: 0.15),
+              selectedTileColor: Theme.of(context).colorScheme.primaryContainer
+                  .withValues(alpha: 0.15),
               onTap: () {
                 _player?.stopMixerOutput();
                 setState(() {
@@ -1276,9 +1270,8 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
 
         return ListTile(
           selected: isSelected,
-          selectedTileColor: Theme.of(
-            context,
-          ).colorScheme.primaryContainer.withValues(alpha: 0.2),
+          selectedTileColor: Theme.of(context).colorScheme.primaryContainer
+              .withValues(alpha: 0.2),
           onTap: () {
             _player?.stopMixerOutput();
             setState(() {

@@ -437,9 +437,8 @@ class _ChannelVst3InstrumentDialogState
                             margin: const EdgeInsets.symmetric(vertical: 2),
                             decoration: BoxDecoration(
                               color: isCurrent
-                                  ? const Color(
-                                      0xFF69F0AE,
-                                    ).withValues(alpha: 0.15)
+                                  ? const Color(0xFF69F0AE)
+                                        .withValues(alpha: 0.15)
                                   : const Color(0xFF141720),
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(

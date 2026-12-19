@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
+
 import '../models/sample_info.dart';
 import '../models/soundfont_format.dart';
 import '../soundfont_file.dart';

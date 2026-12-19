@@ -2,7 +2,9 @@
 
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter_soloud/flutter_soloud.dart';
+
 import '../models/preset.dart';
 import '../player/filters/filter_fades.dart';
 import '../player/filters/soundfont_filter.dart';

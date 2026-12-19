@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
+
 import '../filters/soundfont_filter.dart';
 
 /// Descriptor for a discovered `.vst3` plugin class and its bundle path.

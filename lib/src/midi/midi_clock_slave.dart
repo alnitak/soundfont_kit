@@ -243,8 +243,10 @@ class MidiClockSlave {
         // inequality bias (1/t) under symmetric timing jitter.
         final minIntervalUs = 60000000.0 / (maxBpm * kMidiClocksPerQuarterNote);
         final maxIntervalUs = 60000000.0 / (minBpm * kMidiClocksPerQuarterNote);
-        final clampedIntervalUs =
-            deltaUs.toDouble().clamp(minIntervalUs, maxIntervalUs).toDouble();
+        final clampedIntervalUs = deltaUs
+            .toDouble()
+            .clamp(minIntervalUs, maxIntervalUs)
+            .toDouble();
 
         if (_intervalCount < 3) {
           _warmupSumIntervalUs += clampedIntervalUs;
