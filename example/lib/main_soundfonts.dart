@@ -584,11 +584,26 @@ class _SoundFontInspectorScreenState extends State<SoundFontInspectorScreen>
 
   Future<void> _pickExternalSfzFolder() async {
     try {
-      final dirPath = await FilePicker.getDirectoryPath(
+      final dirUri = await FilePicker.pickDirectory(
         dialogTitle: 'Select Folder containing .sfz and audio files',
       );
 
-      if (dirPath == null || dirPath.isEmpty) return;
+      if (dirUri == null) return;
+      // On Android the picker returns a content:// URI: the SFZ loader reads
+      // its samples by path, so only a folder on the file system can be used.
+      if (!dirUri.isScheme('file')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'This folder cannot be read as files on this platform',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      final dirPath = dirUri.toFilePath();
 
       final dir = Directory(dirPath);
       if (!dir.existsSync()) return;

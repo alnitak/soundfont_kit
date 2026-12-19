@@ -125,9 +125,10 @@ class _ChannelVst3InstrumentDialogState
   Future<void> _browseVst3Bundle() async {
     String? path;
     if (!kIsWeb && Platform.isMacOS) {
-      path = await FilePicker.getDirectoryPath(
+      final uri = await FilePicker.pickDirectory(
         dialogTitle: 'Select a .vst3 Virtual Instrument Bundle',
       );
+      path = uri?.toFilePath();
     } else {
       final picked = await FilePicker.pickFile(
         dialogTitle: 'Select a .vst3 Virtual Instrument Plugin',

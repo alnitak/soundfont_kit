@@ -711,9 +711,10 @@ class _DockedPianoPanelState extends State<DockedPianoPanel> {
                               onPressed: () async {
                                 String? path;
                                 if (Platform.isMacOS) {
-                                  path = await FilePicker.getDirectoryPath(
+                                  final uri = await FilePicker.pickDirectory(
                                     dialogTitle: 'Select a .vst3 Effect Bundle',
                                   );
+                                  path = uri?.toFilePath();
                                 } else {
                                   final picked = await FilePicker.pickFile(
                                     dialogTitle: 'Select a .vst3 Effect Bundle',

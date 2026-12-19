@@ -115,10 +115,11 @@ class _ChannelFxRackDialogState extends State<ChannelFxRackDialog> {
   Future<void> _browseAndLoadVst3Effect(int slotIndex) async {
     String? path;
     if (!kIsWeb && Platform.isMacOS) {
-      path = await FilePicker.getDirectoryPath(
+      final uri = await FilePicker.pickDirectory(
         dialogTitle:
             'Select a .vst3 Audio Effect Bundle for Slot ${slotIndex + 1}',
       );
+      path = uri?.toFilePath();
     } else {
       final picked = await FilePicker.pickFile(
         dialogTitle:
